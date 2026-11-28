@@ -526,6 +526,56 @@ button { font-family: inherit; }
 .save-status.saving { color: var(--accent); }
 .save-status.failed { color: #c0392b; font-weight: 600; }
 
+/* ---------- Find and replace ---------- */
+.find-bar {
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  padding: 8px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.find-bar[hidden] { display: none; }
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.find-input {
+  flex: 1;
+  min-width: 0;
+  max-width: 320px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+.find-input:focus { border-color: var(--accent); background: var(--paper); }
+.find-count {
+  font-size: 12px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.find-options { flex-wrap: wrap; }
+.find-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  user-select: none;
+}
+.find-toggle input { accent-color: var(--accent); margin: 0; }
+.find-toggle:hover { color: var(--ink); }
+
+/* The match stays visible while the find box has focus. */
+.editor::selection, .editor *::selection { background: var(--accent-soft); }
+
 /* ---------- Page ---------- */
 .page-scroll {
   flex: 1;

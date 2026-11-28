@@ -113,12 +113,36 @@
         <button class="tbtn" id="btn-note" title="Insert a note (Ctrl+Alt+D)">a¹</button>
       </div>
       <div class="toolbar-group">
+        <button class="tbtn" id="btn-find" title="Find and replace (Ctrl+F)">🔍</button>
+      </div>
+      <div class="toolbar-group">
         <button class="tbtn" data-cmd="undo" title="Undo (Ctrl+Z)">↺</button>
         <button class="tbtn" data-cmd="redo" title="Redo (Ctrl+Y)">↻</button>
       </div>
       <div class="toolbar-spacer"></div>
       <span id="save-status" class="save-status" aria-live="polite">Saved</span>
       <button id="btn-focus" class="btn btn-ghost" title="Distraction-free mode (Esc to exit)">Focus</button>
+    </div>
+
+    <div class="find-bar" id="find-bar" hidden>
+      <div class="find-row">
+        <input id="find-input" class="find-input" type="text" autocomplete="off" placeholder="Find" aria-label="Find">
+        <button id="find-prev" class="tbtn" title="Previous match (Shift+Enter)">↑</button>
+        <button id="find-next" class="tbtn" title="Next match (Enter)">↓</button>
+        <span id="find-count" class="find-count" aria-live="polite">No results</span>
+      </div>
+      <div class="find-row">
+        <input id="replace-input" class="find-input" type="text" autocomplete="off" placeholder="Replace with" aria-label="Replace with">
+        <button id="find-replace" class="btn btn-small">Replace</button>
+        <button id="find-replace-all" class="btn btn-small">Replace all</button>
+      </div>
+      <div class="find-row find-options">
+        <label class="find-toggle" title="Match case"><input type="checkbox" id="find-case"> Match case</label>
+        <label class="find-toggle" title="Match whole words only"><input type="checkbox" id="find-word"> Whole word</label>
+        <label class="find-toggle" title="Search every chapter, not just this one"><input type="checkbox" id="find-book"> Whole book</label>
+        <span class="toolbar-spacer"></span>
+        <button id="find-close" class="btn-icon" title="Close (Esc)">✕</button>
+      </div>
     </div>
 
     <div class="page-scroll" id="page-scroll">

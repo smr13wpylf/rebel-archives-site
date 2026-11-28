@@ -271,6 +271,7 @@
     viewLibrary.hidden = false;
     // Always come back to the whole shelf; the book just edited is now first.
     librarySearch.value = '';
+    if (findBar) findBar.hidden = true;
     renderLibrary();
   }
 
@@ -604,6 +605,289 @@
       e.preventDefault();
       editNote(marker);
     }
+  });
+
+  /* ---------------- Find and replace ----------------
+     Everything here works on text nodes, never on the HTML string: replacing
+     in markup would happily rewrite a tag name, a note's stored text or the
+     middle of an embedded photo. Block elements are separated by a newline
+     in the flattened text so a match cannot run across a paragraph break. */
+
+  var findBar = $('#find-bar');
+  var findInput = $('#find-input');
+  var replaceInput = $('#replace-input');
+  var findCount = $('#find-count');
+  var findCase = $('#find-case');
+  var findWord = $('#find-word');
+  var findBook = $('#find-book');
+  var findTimer = null;
+  var findHits = [];      // matches in the open chapter: [start, end] in flat text
+  var findAt = -1;
+  var findIndexCache = null;
+
+  var BLOCKS = 'P,H1,H2,H3,H4,BLOCKQUOTE,LI,DIV,HR,UL,OL,IMG';
+
+  function blockOf(node) {
+    var el = node.parentElement;
+    while (el && el !== editor) {
+      if (BLOCKS.indexOf(el.tagName) !== -1) return el;
+      el = el.parentElement;
+    }
+    return editor;
+  }
+
+  function buildTextIndex(root) {
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+        // a note's superscript number is not part of the prose
+        if (node.parentElement && node.parentElement.closest('sup.note-ref')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var text = '', map = [], node, lastBlock = null;
+    while ((node = walker.nextNode())) {
+      var block = blockOf(node);
+      if (lastBlock && block !== lastBlock) text += '\n';
+      lastBlock = block;
+      map.push({ node: node, start: text.length });
+      text += node.nodeValue;
+    }
+    return { text: text, map: map };
+  }
+
+  function isWordChar(ch) {
+    return ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
+  }
+
+  function findRanges(text, query, matchCase, wholeWord) {
+    if (!query) return [];
+    var hay = matchCase ? text : text.toLowerCase();
+    var needle = matchCase ? query : query.toLowerCase();
+    var out = [], i = 0;
+    while ((i = hay.indexOf(needle, i)) !== -1) {
+      var end = i + needle.length;
+      if (!wholeWord || (!isWordChar(text[i - 1]) && !isWordChar(text[end]))) out.push([i, end]);
+      i = end;
+    }
+    return out;
+  }
+
+  /* Turn a span of the flattened text back into a live DOM range. */
+  function rangeFromOffsets(index, start, end) {
+    function locate(offset) {
+      for (var i = index.map.length - 1; i >= 0; i--) {
+        var entry = index.map[i];
+        if (offset >= entry.start && offset <= entry.start + entry.node.nodeValue.length) {
+          return { node: entry.node, offset: offset - entry.start };
+        }
+      }
+      return null;
+    }
+    var from = locate(start), to = locate(end);
+    if (!from || !to) return null;
+    var range = document.createRange();
+    range.setStart(from.node, from.offset);
+    range.setEnd(to.node, to.offset);
+    return range;
+  }
+
+  function chapterMatchCount(ch, query) {
+    var holder = document.createElement('div');
+    holder.innerHTML = ch.content || '';
+    return findRanges(buildTextIndex(holder).text, query, findCase.checked, findWord.checked).length;
+  }
+
+  function refreshFind(keepPosition) {
+    var query = findInput.value;
+    findIndexCache = buildTextIndex(editor);
+    findHits = findRanges(findIndexCache.text, query, findCase.checked, findWord.checked);
+    if (!keepPosition || findAt >= findHits.length) findAt = findHits.length ? 0 : -1;
+
+    var label;
+    if (!query) {
+      label = 'No results';
+    } else if (findBook.checked) {
+      var book = getBook(currentBookId);
+      var total = 0, here = 0;
+      book.chapters.forEach(function (ch) {
+        var n = (ch.id === currentChapterId) ? findHits.length : chapterMatchCount(ch, query);
+        if (ch.id === currentChapterId) here = n;
+        total += n;
+      });
+      label = total ? (here ? (findAt + 1) + ' of ' + here + ' here · ' + total + ' in book'
+                            : '0 here · ' + total + ' in book')
+                    : 'No results';
+    } else {
+      label = findHits.length ? (findAt + 1) + ' of ' + findHits.length : 'No results';
+    }
+    findCount.textContent = label;
+    if (findHits.length && findAt >= 0) showMatch(findAt);
+  }
+
+  function showMatch(i) {
+    var hit = findHits[i];
+    if (!hit) return;
+    var range = rangeFromOffsets(findIndexCache, hit[0], hit[1]);
+    if (!range) return;
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    var rect = range.getBoundingClientRect();
+    var scroller = $('#page-scroll');
+    var box = scroller.getBoundingClientRect();
+    if (rect.top < box.top + 60 || rect.bottom > box.bottom - 60) {
+      scroller.scrollTop += (rect.top - box.top) - scroller.clientHeight / 2;
+    }
+  }
+
+  /* Step through matches, crossing into other chapters when searching the book. */
+  function stepMatch(delta) {
+    if (findHits.length) {
+      var next = findAt + delta;
+      if (next >= 0 && next < findHits.length) {
+        findAt = next;
+        refreshFind(true);
+        return;
+      }
+    }
+    if (!findBook.checked) {
+      if (findHits.length) { findAt = delta > 0 ? 0 : findHits.length - 1; refreshFind(true); }
+      return;
+    }
+
+    var book = getBook(currentBookId);
+    var chapters = book.chapters;
+    var from = chapters.findIndex(function (c) { return c.id === currentChapterId; });
+    for (var step = 1; step <= chapters.length; step++) {
+      var idx = (from + delta * step % chapters.length + chapters.length * 2) % chapters.length;
+      var ch = chapters[idx];
+      if (!chapterMatchCount(ch, findInput.value)) continue;
+      selectChapter(ch.id);
+      findAt = -1;
+      findIndexCache = buildTextIndex(editor);
+      findHits = findRanges(findIndexCache.text, findInput.value, findCase.checked, findWord.checked);
+      findAt = delta > 0 ? 0 : findHits.length - 1;
+      refreshFind(true);
+      return;
+    }
+  }
+
+  function replaceCurrent() {
+    if (findAt < 0 || !findHits[findAt]) { stepMatch(1); return; }
+    var hit = findHits[findAt];
+    var range = rangeFromOffsets(findIndexCache, hit[0], hit[1]);
+    if (!range) return;
+    editor.focus();
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    // insertText keeps the editor's own undo history intact
+    document.execCommand('insertText', false, replaceInput.value);
+    scheduleSave();
+    scheduleCounters();
+    refreshFind(true);
+    if (findHits.length && findAt >= 0) showMatch(findAt);
+  }
+
+  /* Replace inside a detached copy of a chapter that is not open. */
+  function replaceAllInChapter(ch, query, replacement) {
+    var holder = document.createElement('div');
+    holder.innerHTML = ch.content || '';
+    var index = buildTextIndex(holder);
+    var hits = findRanges(index.text, query, findCase.checked, findWord.checked);
+    if (!hits.length) return 0;
+
+    for (var i = hits.length - 1; i >= 0; i--) {   // backwards, so offsets stay valid
+      var range = rangeFromOffsets(index, hits[i][0], hits[i][1]);
+      if (!range) continue;
+      range.deleteContents();
+      if (replacement) range.insertNode(document.createTextNode(replacement));
+    }
+    ch.content = holder.innerHTML;
+    return hits.length;
+  }
+
+  function replaceAll() {
+    var query = findInput.value;
+    if (!query) return;
+    var replacement = replaceInput.value;
+    var book = getBook(currentBookId);
+    if (!book) return;
+
+    var scope = findBook.checked ? book.chapters : [getChapter(book, currentChapterId)];
+    var total = scope.reduce(function (sum, ch) {
+      return sum + (ch.id === currentChapterId ? findHits.length : chapterMatchCount(ch, query));
+    }, 0);
+    if (!total) return;
+
+    var where = findBook.checked ? 'the whole book' : 'this chapter';
+    if (!confirm('Replace ' + total + ' match' + (total === 1 ? '' : 'es') + ' in ' + where + '?\n\n' +
+        '“' + query + '” → “' + replacement + '”')) return;
+
+    scope.forEach(function (ch) {
+      if (!ch) return;
+      if (ch.id === currentChapterId) {
+        var holder = document.createElement('div');
+        holder.innerHTML = editor.innerHTML;
+        var fake = { id: ch.id, content: holder.innerHTML };
+        replaceAllInChapter(fake, query, replacement);
+        editor.innerHTML = fake.content;
+        ch.content = fake.content;
+        renumberNotes();
+        renderNotesPanel();
+      } else {
+        replaceAllInChapter(ch, query, replacement);
+      }
+    });
+
+    dirty = true;
+    flushSave();
+    renderChapterList();
+    refreshFind(false);
+  }
+
+  function openFind() {
+    findBar.hidden = false;
+    var selected = String(window.getSelection() || '').trim();
+    if (selected && selected.length < 80 && !selected.includes('\n')) findInput.value = selected;
+    findInput.focus();
+    findInput.select();
+    refreshFind(false);
+  }
+
+  function closeFind() {
+    findBar.hidden = true;
+    findHits = [];
+    findAt = -1;
+    editor.focus();
+  }
+
+  $('#btn-find').addEventListener('mousedown', function (e) { e.preventDefault(); });
+  $('#btn-find').addEventListener('click', function () {
+    if (findBar.hidden) openFind(); else closeFind();
+  });
+  $('#find-close').addEventListener('click', closeFind);
+  $('#find-next').addEventListener('click', function () { stepMatch(1); });
+  $('#find-prev').addEventListener('click', function () { stepMatch(-1); });
+  $('#find-replace').addEventListener('click', replaceCurrent);
+  $('#find-replace-all').addEventListener('click', replaceAll);
+  [findCase, findWord, findBook].forEach(function (box) {
+    box.addEventListener('change', function () { refreshFind(false); });
+  });
+
+  findInput.addEventListener('input', function () {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(function () { refreshFind(false); }, 180);
+  });
+  findInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); stepMatch(e.shiftKey ? -1 : 1); }
+    if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+  });
+  replaceInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); replaceCurrent(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
   });
 
   /* ---------------- Narrow-screen sidebar ---------------- */
@@ -1157,7 +1441,13 @@
   $('#btn-exit-focus').addEventListener('click', function () { setFocusMode(false); });
 
   document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f' && !viewEditor.hidden) {
+      e.preventDefault();
+      openFind();
+      return;
+    }
     if (e.key === 'Escape' && !noteModal.hidden) { closeNoteEditor(); return; }
+    if (e.key === 'Escape' && !findBar.hidden) { closeFind(); return; }
     if (e.key === 'Escape' && document.body.classList.contains('focus-mode')) setFocusMode(false);
     else if (e.key === 'Escape' && viewEditor.classList.contains('sidebar-open')) closeSidebar();
     if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'd') {
