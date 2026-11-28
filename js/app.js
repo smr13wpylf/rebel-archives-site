@@ -17,6 +17,7 @@
   var currentBookId = null;
   var currentChapterId = null;
   var saveTimer = null;
+  var counterTimer = null;
   var dirty = false;
 
   /* ---------------- Storage ----------------
@@ -106,12 +107,20 @@
       'to download a copy right now, then reload the app.');
   }
 
-  /* Writes are queued so a slow save can never overlap or clobber a newer one. */
+  /* Writes are queued so a slow save can never overlap or clobber a newer one.
+     The library is handed over as-is: IndexedDB copies it itself when the
+     write starts, so there is no need to duplicate megabytes of images here
+     on every save. A write already waiting will pick up the latest state, so
+     rapid edits collapse into one. */
+  var writeQueued = false;
+
   function persist() {
-    var snapshot = JSON.parse(JSON.stringify(db));
+    if (writeQueued) return writeChain;
+    writeQueued = true;
     writeChain = writeChain.then(function () {
-      if (idb) return idbPut('db', snapshot);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      writeQueued = false;
+      if (idb) return idbPut('db', db);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
     }).then(function () {
       if (storageFailed) { storageFailed = false; setSaveStatus('Saved'); }
     }).catch(function (err) {
@@ -181,9 +190,22 @@
     return countWordsInText(tmp.textContent);
   }
 
+  /* Counting words means parsing a chapter's HTML, which is far too slow to
+     repeat for every chapter on every keystroke. Each count is kept until
+     that chapter's text actually changes. */
+  var wordCountCache = Object.create(null);
+
+  function chapterWordCount(ch) {
+    var hit = wordCountCache[ch.id];
+    if (hit && hit.html === ch.content) return hit.words;
+    var words = countWordsInHTML(ch.content);
+    wordCountCache[ch.id] = { html: ch.content, words: words };
+    return words;
+  }
+
   function bookTotalWords(book) {
     var total = 0;
-    for (var i = 0; i < book.chapters.length; i++) total += countWordsInHTML(book.chapters[i].content);
+    for (var i = 0; i < book.chapters.length; i++) total += chapterWordCount(book.chapters[i]);
     return total;
   }
 
@@ -707,7 +729,7 @@
 
       var words = document.createElement('span');
       words.className = 'chapter-words';
-      words.textContent = countWordsInHTML(ch.content).toLocaleString();
+      words.textContent = chapterWordCount(ch).toLocaleString();
       item.appendChild(words);
 
       var del = document.createElement('button');
@@ -754,6 +776,25 @@
 
       chapterList.appendChild(item);
     });
+  }
+
+  /* Only the open chapter changes while writing, so leave the other rows
+     alone instead of rebuilding the whole list on every save. */
+  function refreshActiveChapterRow() {
+    var book = getBook(currentBookId);
+    if (!book) return;
+    var ch = getChapter(book, currentChapterId);
+    if (!ch) return;
+    var row = chapterList.querySelector('.chapter-item[data-id="' + ch.id + '"]');
+    if (!row) { renderChapterList(); return; }
+
+    var name = row.querySelector('.chapter-name');
+    var label = ch.title || 'Chapter ' + (book.chapters.indexOf(ch) + 1);
+    if (name && name.textContent !== label) name.textContent = label;
+
+    var words = row.querySelector('.chapter-words');
+    var count = chapterWordCount(ch).toLocaleString();
+    if (words && words.textContent !== count) words.textContent = count;
   }
 
   function selectChapter(id, skipFlush) {
@@ -830,7 +871,7 @@
     try {
       commitEdits();
     } finally {
-      renderChapterList();
+      refreshActiveChapterRow();
       updateCounters();
       if (!storageFailed) setSaveStatus('Saved');
     }
@@ -865,6 +906,7 @@
   }
 
   function updateCounters() {
+    clearTimeout(counterTimer);
     var book = getBook(currentBookId);
     if (!book) return;
 
@@ -874,7 +916,7 @@
     var total = bookTotalWords(book);
     // While editing, the stored chapter lags the live editor; adjust with the live count.
     var storedCh = getChapter(book, currentChapterId);
-    if (storedCh) total = total - countWordsInHTML(storedCh.content) + chapterWords;
+    if (storedCh) total = total - chapterWordCount(storedCh) + chapterWords;
     bookTotalEl.textContent = total.toLocaleString() + ' words in manuscript';
 
     var doneToday = book.dailyProgress[todayKey()] || 0;
@@ -886,6 +928,12 @@
     goalFill.classList.toggle('done', doneToday >= goal);
     goalText.textContent = doneToday.toLocaleString() + ' / ' + goal.toLocaleString() + ' words' + (doneToday >= goal ? ' — goal met! 🎉' : '');
     sessionWordsEl.textContent = doneToday.toLocaleString() + ' words today';
+  }
+
+  /* Counts settle a moment after typing stops; keystrokes stay free of work. */
+  function scheduleCounters() {
+    clearTimeout(counterTimer);
+    counterTimer = setTimeout(updateCounters, 250);
   }
 
   /* ---------------- Formatting toolbar ---------------- */
@@ -948,7 +996,7 @@
 
   editor.addEventListener('input', function () {
     scheduleSave();
-    updateCounters();
+    scheduleCounters();
   });
 
   /* ---- Markdown paste support ----
