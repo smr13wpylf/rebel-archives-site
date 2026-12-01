@@ -9,11 +9,13 @@ const scale = process.argv.includes('--scale');
 const suites = [
   ['node', 'compare.test.js'],
   ['node', 'merge.test.js'],
+  ['node', 'store.test.js'],
   ['browser', 'browser/smoke.browser.js'],
   ['browser', 'browser/import.browser.js'],
   ['browser', 'browser/merge.browser.js'],
   ['browser', 'browser/restore.browser.js'],
-  ['browser', 'browser/security.browser.js']
+  ['browser', 'browser/security.browser.js'],
+  ['browser', 'browser/storage-legacy.browser.js']
 ];
 if (scale) suites.push(['node', 'merge.scale.test.js'], ['browser', 'browser/scale.browser.js']);
 

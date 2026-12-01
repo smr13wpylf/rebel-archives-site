@@ -4,7 +4,7 @@
 **Updated:** 2026-12-01 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v19.
+the previously approved version. `CACHE_VERSION` is v20.
 
 ## Done
 
@@ -40,6 +40,15 @@ Content-Security-Policy in `index.html`. Legitimate content is returned
 byte-for-byte. Proven by mutation: with the cleaner off, active markup reaches
 the editor in 29 of 29 hostile chapters and script runs in none (the policy
 held alone); with both off the page is hijacked.
+
+**Storage S0 — the seam and the record layout** ([proposal](STORAGE_MIGRATION_PROPOSAL.md)).
+`js/store.js` (pure, Node-testable): `split` / `join` / `diff` turn the library into
+meta, book and chapter records and back, losslessly (unknown fields, key order,
+ids, `__proto__`, NUL, byte-identical backup), refuse ambiguous ids instead of
+overwriting, and report exactly what changed. The app now reaches storage only
+through a `backend` object whose only implementation is the original
+single-record storage, with **identical writes**. No second database exists, and
+a test asserts that.
 
 ## Test results
 

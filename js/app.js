@@ -77,26 +77,47 @@
     return null;
   }
 
-  function load() {
-    return openIDB().then(function (conn) {
-      idb = conn;
-      return idbGet('db');
-    }).then(function (stored) {
-      if (stored && Array.isArray(stored.books)) return stored;
-      var legacy = legacyLoad();
-      if (legacy) {
-        // One-time migration; the old copy stays put as a safety net.
-        return idbPut('db', legacy).then(function () { return legacy; })
-          .catch(function () { return legacy; });
-      }
-      return blankDB();
-    }).catch(function () {
-      // No IndexedDB (private mode, locked-down browser): fall back to
-      // localStorage so the app still works, just with less room.
-      idb = null;
-      return legacyLoad() || blankDB();
-    });
-  }
+  /* ---------------- The storage seam ----------------
+     Everything that reads or writes the whole library goes through `backend`:
+       load()          → Promise of the library (or null for "none stored yet")
+       save(library)   → Promise, resolves only once the write is durable
+     The original single-record storage is the default and, today, the only one
+     in use. Nothing else in the app knows which backend it is talking to. */
+
+  var legacyBackend = {
+    name: 'legacy',
+
+    load: function () {
+      return openIDB().then(function (conn) {
+        idb = conn;
+        return idbGet('db');
+      }).then(function (stored) {
+        if (stored && Array.isArray(stored.books)) return stored;
+        var legacy = legacyLoad();
+        if (legacy) {
+          // One-time migration; the old copy stays put as a safety net.
+          return idbPut('db', legacy).then(function () { return legacy; })
+            .catch(function () { return legacy; });
+        }
+        return blankDB();
+      }).catch(function () {
+        // No IndexedDB (private mode, locked-down browser): fall back to
+        // localStorage so the app still works, just with less room.
+        idb = null;
+        return legacyLoad() || blankDB();
+      });
+    },
+
+    save: function (library) {
+      if (idb) return idbPut('db', library);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(library));
+      return Promise.resolve();
+    }
+  };
+
+  var backend = legacyBackend;
+
+  function load() { return backend.load(); }
 
   function reportStorageFailure(err) {
     if (storageFailed) return;
@@ -119,8 +140,7 @@
     writeQueued = true;
     writeChain = writeChain.then(function () {
       writeQueued = false;
-      if (idb) return idbPut('db', db);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      return backend.save(db);
     }).then(function () {
       if (storageFailed) { storageFailed = false; setSaveStatus('Saved'); }
     }).catch(function (err) {
@@ -2635,11 +2655,7 @@
       var next = {};
       Object.keys(db).forEach(function (k) { next[k] = db[k]; });
       next.books = build(db.books);
-      var write = idb ? idbPut('db', next) : new Promise(function (resolve) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        resolve();
-      });
-      return write.then(function () {
+      return backend.save(next).then(function () {
         db.books.length = 0;
         next.books.forEach(function (b) { db.books.push(b); });
       });

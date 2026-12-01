@@ -1,6 +1,6 @@
 # Storage migration proposal
 
-**Status: PROPOSED. Not approved. Nothing here is implemented.**
+**Status: S0 and S1 APPROVED; S4 approved as a future milestone needing its own approval; S2 (migrating existing libraries) must wait for explicit approval and a successful real-device test.** The separate-database approach is approved. See [STATUS.md](STATUS.md) for what is built.
 Raised by [D-014](DECISIONS.md): the library is one IndexedDB value, and Chromium
 refuses a value over 133,169,152 bytes (~127 MiB). A 91 MB library plus a 65 MB
 file cannot be saved. This document proposes how to remove that ceiling without
@@ -53,9 +53,10 @@ bumping the IndexedDB version):
 
 | Store | Key | Value | Notes |
 | --- | --- | --- | --- |
-| `meta` | `'library'` | `{ schema, settings, bookOrder:[bookId], migration:{…} }` | small; the only record read first |
-| `books` | `bookId` | book fields **as they are today**, minus `chapters`, plus `chapterOrder:[chapterId]` and `rest` | unknown fields kept verbatim so nothing is silently dropped |
-| `chapters` | `[bookId, chapterId]` | `{ bookId, id, title, content, len, fp }` | chapter ids are unique only within a book (D-015), so the key is compound; `len`/`fp` are the length and fingerprint of `content`, for fast comparison without loading text |
+| `meta` | `'library'` | **the library object, verbatim**, with `books` replaced in place by the list of book ids | small; read first |
+| `meta` | `'control'` | `{ schema, gen, … }` | schema version and a write generation, kept out of the library so it never leaks into a backup |
+| `books` | `bookId` | **the book object, verbatim**, with `chapters` replaced *in the same key position* by the list of chapter ids | unknown fields kept, so nothing is silently dropped |
+| `chapters` | `[bookId, chapterId]` | **the chapter object, verbatim** | chapter ids are unique only within a book (D-015), so the key is compound. Verbatim, so unknown fields and key order survive and a backup is byte-identical. Length/fingerprints for S3 will live in a separate store, not in this value |
 | `assets` | `sha256` | `{ hash, mime, blob, size }` | **Phase S4 only**; images as Blobs, deduplicated |
 
 Chapter order is data, so it is stored explicitly (`chapterOrder`, `bookOrder`),
@@ -74,7 +75,7 @@ commit(changes)             → Promise, resolves on transaction oncomplete
 commitBooks(build)          → the Library Manager's atomic replace (D-013)
 ```
 
-`persist()` keeps its job, but computes **what changed** itself: it keeps a shadow
+**S0 deviation, deliberate:** `persist()` still writes the whole record in S0, and the diff is *not* used to skip or shrink writes there. Skipping a write on the strength of new code is the one way S0 could lose data, and S0's promise is no behaviour change. The diff drives writes only in the new backend (S1). In the new backend `persist()` computes **what changed** itself: it keeps a shadow
 of what was last saved (per chapter: the content string reference and title; per
 book: its small fields) and compares on each save, which is O(chapters) and
 cannot miss a mutation site. No call site in the 3,000-line app needs to know
