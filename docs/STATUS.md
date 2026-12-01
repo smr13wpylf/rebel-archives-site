@@ -4,16 +4,17 @@ Last updated: 2026-12-01 · Branch: `claude/library-manager`
 
 ## Where things stand
 
-The application is complete and in daily use. Phase 1 (documentation and data
-protection) is done. Phases 2–6 are planned but not started — see
-[TASKS.md](TASKS.md).
+Writing Studio is a general-purpose, free, local-first writing PWA. Phase 1
+(documentation and data protection) and Phase 2.1 (read-only library
+comparison) are done. Phases 2.2–6 are planned — see [TASKS.md](TASKS.md).
 
 Nothing in this branch has been deployed. `main` is unchanged and the live site
 still runs the previously approved version.
 
 ## What the app does today
 
-Library of books · chapter editor with formatting, scene breaks, inline images
+Compare two libraries without changing either · library of books · chapter
+editor with formatting, scene breaks, inline images
 and footnotes · autosave to IndexedDB · per-chapter and manuscript word counts
 with a daily goal · find and replace across a chapter or the whole book · focus
 mode · light and dark themes · book covers · export to HTML, Markdown, plain
@@ -51,13 +52,17 @@ working files and OS noise.
 
 Storage moved to IndexedDB in August 2026; the README was never updated.
 
-### 4. Import cannot support consolidation — open, this is Phase 2
+### 4. Import cannot support consolidation — partly addressed, Phase 2.2 remains
 
 `sanitizeBook()` mints fresh IDs for every book and chapter on import and always
 appends. That is deliberately safe but makes it impossible to recognise that the
 laptop and iPad hold the same book. It is also a field whitelist, so any field
 Phase 3 adds will be silently dropped on import unless it is updated in step.
 Both are documented in [DATA_SCHEMA.md](DATA_SCHEMA.md#the-two-behaviours-phase-2-must-change).
+
+Phase 2.1 now lets a user *see* the relationship between two libraries without
+changing either, which is the prerequisite for merging safely. The import modes
+themselves are Phase 2.2.
 
 ## Measurements at the owner's scale
 
@@ -82,6 +87,9 @@ Everything below was run in **headless Chromium on Linux**. It is simulation.
 | App loads, edits, saves from the assembled deploy directory | Simulated |
 | Deploy allowlist excludes docs and includes every cached asset | Simulated |
 | 91.4 MB library: save, parse, backup, cold start, typing, memory | Simulated |
+| Comparison engine: 38 unit tests over synthetic fixtures | Simulated |
+| Comparison UI: 15 browser checks, including that storage is untouched | Simulated |
+| Existing features after the change: editor, notes, find/replace, export | Simulated |
 
 **Not yet tested on real hardware.** Specifically untested: iPad Safari and the
 installed Home Screen app, the owner's real laptop library, Safari memory limits

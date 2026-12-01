@@ -1882,6 +1882,199 @@
     reader.readAsText(file);
   });
 
+  /* ---------------- Library comparison (read only) ----------------
+     Phase 2.1: report how this library relates to a backup file. It writes
+     nothing. Merging is a later, separate step with its own safeguards. */
+
+  var compareModal = $('#compare-modal');
+  var compareBody = $('#compare-body');
+  var lastReport = null;
+
+  $('#btn-compare').addEventListener('click', function () { $('#compare-file').click(); });
+  $('#compare-close').addEventListener('click', function () { compareModal.hidden = true; });
+  compareModal.addEventListener('mousedown', function (e) {
+    if (e.target === compareModal) compareModal.hidden = true;
+  });
+
+  $('#compare-file').addEventListener('change', function () {
+    var file = this.files[0];
+    this.value = '';
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onerror = function () { alert('Could not read "' + file.name + '".'); };
+    reader.onload = function () {
+      var other;
+      try {
+        other = JSON.parse(String(reader.result || '').replace(/^﻿/, ''));
+      } catch (e) {
+        alert('"' + file.name + '" is not readable as a backup file (' + e.message + ').');
+        return;
+      }
+      if (!other || (!Array.isArray(other.books) && !Array.isArray(other))) {
+        alert('"' + file.name + '" does not contain a library to compare.');
+        return;
+      }
+      try {
+        lastReport = RebelCompare.compareLibraries(db, other, {
+          leftName: 'This device', rightName: file.name
+        });
+      } catch (e) {
+        alert('Could not compare that file: ' + e.message);
+        return;
+      }
+      renderCompareReport(lastReport);
+      compareModal.hidden = false;
+    };
+    reader.readAsText(file);
+  });
+
+  $('#compare-save').addEventListener('click', function () {
+    if (!lastReport) return;
+    download('library-comparison-' + todayKey() + '.json', 'application/json',
+      JSON.stringify(stripReportContent(lastReport), null, 2));
+  });
+
+  /* The report holds whole chapters for comparison; a saved copy does not
+     need the manuscripts themselves. */
+  function stripReportContent(report) {
+    return JSON.parse(JSON.stringify(report, function (key, value) {
+      return key === 'content' ? undefined : value;
+    }));
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  var RELATION_LABEL = {
+    identical: 'Identical',
+    divergent: 'Both sides edited',
+    leftHasMore: 'This device has more',
+    rightHasMore: 'The file has more'
+  };
+
+  function renderCompareReport(report) {
+    compareBody.innerHTML = '';
+
+    var head = el('div', 'compare-summary');
+    head.appendChild(el('p', null,
+      report.totals.left.books + ' books here (' + report.totals.left.words.toLocaleString() + ' words) · ' +
+      report.totals.right.books + ' in the file (' + report.totals.right.words.toLocaleString() + ' words)'));
+    var s = report.summary;
+    head.appendChild(el('p', 'compare-counts',
+      s.identicalBooks + ' identical · ' + s.divergentBooks + ' edited on both sides · ' +
+      (s.leftHasMore + s.rightHasMore) + ' one side ahead · ' +
+      s.booksOnlyLeft + ' only here · ' + s.booksOnlyRight + ' only in the file'));
+    compareBody.appendChild(head);
+
+    if (s.divergentBooks) {
+      compareBody.appendChild(el('p', 'compare-warning',
+        'Where both sides changed, neither is assumed to be the newer one — there is no shared history to tell them apart. Both versions are listed for you to judge.'));
+    }
+
+    report.pairs.forEach(function (pair) { compareBody.appendChild(pairRow(pair)); });
+
+    if (report.leftOnly.length) compareBody.appendChild(onlyList('Only on this device', report.leftOnly));
+    if (report.rightOnly.length) compareBody.appendChild(onlyList('Only in the file', report.rightOnly));
+
+    if (report.sharedSources.length) {
+      var box = el('div', 'compare-group');
+      box.appendChild(el('h3', 'compare-group-title', 'Same source cited on both sides (' + report.sharedSources.length + ')'));
+      report.sharedSources.slice(0, 40).forEach(function (entry) {
+        var row = el('div', 'compare-source');
+        row.appendChild(el('div', 'compare-source-id', entry.url));
+        row.appendChild(el('div', 'compare-sub',
+          'here: ' + entry.left.map(function (x) { return x.book + ' › ' + (x.chapter || 'untitled'); }).join(', ') +
+          '  ·  file: ' + entry.right.map(function (x) { return x.book + ' › ' + (x.chapter || 'untitled'); }).join(', ')));
+        box.appendChild(row);
+      });
+      compareBody.appendChild(box);
+    }
+
+    var issues = report.issues;
+    var issueCount = issues.emptyBooks.length + issues.untitledBooks.length +
+      issues.emptyChapters.length + issues.untitledChapters.length + issues.idCollisions.length;
+    if (issueCount) {
+      var ibox = el('div', 'compare-group');
+      ibox.appendChild(el('h3', 'compare-group-title', 'Records worth a look (' + issueCount + ')'));
+      function line(label, list) {
+        if (list.length) ibox.appendChild(el('div', 'compare-sub', label + ': ' + list.length));
+      }
+      line('Empty books', issues.emptyBooks);
+      line('Untitled books', issues.untitledBooks);
+      line('Empty chapters', issues.emptyChapters);
+      line('Untitled chapters', issues.untitledChapters);
+      if (issues.idCollisions.length) {
+        ibox.appendChild(el('div', 'compare-sub',
+          'Same id used for different books: ' + issues.idCollisions.length + ' (a merge would have to renumber these)'));
+      }
+      compareBody.appendChild(ibox);
+    }
+
+    if (!report.pairs.length && !report.leftOnly.length && !report.rightOnly.length) {
+      compareBody.appendChild(el('p', 'compare-sub', 'Both libraries are empty.'));
+    }
+  }
+
+  function pairRow(pair) {
+    var row = el('div', 'compare-pair compare-' + pair.relation);
+
+    var header = el('div', 'compare-pair-head');
+    header.appendChild(el('span', 'compare-badge', RELATION_LABEL[pair.relation] || pair.relation));
+    if (pair.confidence !== 'high') {
+      header.appendChild(el('span', 'compare-badge compare-badge-' + pair.confidence,
+        pair.confidence === 'weak' ? 'weak match — title only' : 'matched by content'));
+    }
+    header.appendChild(el('span', 'compare-pair-title', pair.left.title || 'Untitled'));
+    if (pair.right.title && pair.right.title !== pair.left.title) {
+      header.appendChild(el('span', 'compare-sub', ' / in file: ' + pair.right.title));
+    }
+    row.appendChild(header);
+
+    row.appendChild(el('div', 'compare-sub',
+      pair.counts.identical + ' identical · ' + pair.counts.differs + ' differ · ' +
+      pair.counts.onlyLeft + ' only here · ' + pair.counts.onlyRight + ' only in the file' +
+      (pair.counts.moved ? ' · ' + pair.counts.moved + ' moved' : '')));
+
+    var notable = pair.chapters.filter(function (c) { return c.relation !== 'identical'; });
+    if (notable.length) {
+      var list = el('div', 'compare-chapters');
+      notable.slice(0, 12).forEach(function (c) {
+        var line = el('div', 'compare-chapter');
+        var which = c.relation === 'onlyLeft' ? 'only here'
+                  : c.relation === 'onlyRight' ? 'only in the file'
+                  : 'differs';
+        line.appendChild(el('span', 'compare-chapter-state', which));
+        var side = c.left || c.right;
+        line.appendChild(el('span', 'compare-chapter-name', side.title || 'Untitled chapter'));
+        if (c.relation === 'differs') {
+          line.appendChild(el('span', 'compare-sub',
+            ' — here ' + c.left.words.toLocaleString() + ' words, file ' + c.right.words.toLocaleString() + ' words'));
+        } else {
+          line.appendChild(el('span', 'compare-sub', ' — ' + side.words.toLocaleString() + ' words'));
+        }
+        list.appendChild(line);
+      });
+      if (notable.length > 12) list.appendChild(el('div', 'compare-sub', '…and ' + (notable.length - 12) + ' more'));
+      row.appendChild(list);
+    }
+    return row;
+  }
+
+  function onlyList(title, books) {
+    var box = el('div', 'compare-group');
+    box.appendChild(el('h3', 'compare-group-title', title + ' (' + books.length + ')'));
+    books.slice(0, 30).forEach(function (b) {
+      box.appendChild(el('div', 'compare-chapter',
+        (b.title || 'Untitled') + ' — ' + b.chapterCount + ' chapters, ' + b.words.toLocaleString() + ' words'));
+    });
+    if (books.length > 30) box.appendChild(el('div', 'compare-sub', '…and ' + (books.length - 30) + ' more'));
+    return box;
+  }
+
   /* ---------------- Wiring ---------------- */
 
   $('#btn-add-chapter').addEventListener('click', addChapter);

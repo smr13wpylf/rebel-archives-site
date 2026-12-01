@@ -21,6 +21,7 @@
       <div class="library-actions">
         <input id="library-search" class="library-search" type="search" autocomplete="off"
                placeholder="Search books…" aria-label="Search books by title or author">
+        <button id="btn-compare" class="btn btn-ghost" title="Compare this library with a backup file, without changing anything">Compare</button>
         <button id="btn-import" class="btn btn-ghost" title="Import a backup, or a Markdown / text / HTML file as a new book">Import</button>
         <button id="btn-backup" class="btn btn-ghost" title="Download all books as a JSON backup">Backup all</button>
         <button id="btn-theme-lib" class="btn btn-icon" title="Toggle light/dark theme">◐</button>
@@ -33,6 +34,7 @@
   </main>
   <!-- No accept filter: iOS greys out .json files when one is set. -->
   <input type="file" id="import-file" hidden>
+  <input type="file" id="compare-file" hidden>
 </div>
 
 <!-- ========== EDITOR VIEW ========== -->
@@ -162,6 +164,20 @@
   <button id="btn-exit-focus" class="exit-focus" title="Exit focus mode (Esc)" hidden>Exit focus</button>
 </div>
 
+<!-- ========== COMPARISON REPORT (read only) ========== -->
+<div id="compare-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="compare-title">
+    <h2 class="modal-title" id="compare-title">Library comparison</h2>
+    <p class="compare-note">Nothing is changed by this view. It only reports how the two libraries relate.</p>
+    <div id="compare-body" class="compare-body"></div>
+    <div class="modal-actions">
+      <button id="compare-save" class="btn" type="button">Save report</button>
+      <span class="modal-spacer"></span>
+      <button id="compare-close" class="btn btn-primary" type="button">Close</button>
+    </div>
+  </div>
+</div>
+
 <!-- ========== NOTE EDITOR ========== -->
 <div id="note-modal" class="modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
@@ -178,6 +194,7 @@
   </div>
 </div>
 
+<script src="js/compare.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

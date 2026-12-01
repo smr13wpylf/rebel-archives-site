@@ -6,6 +6,56 @@ writes the next line of code.
 
 ---
 
+## D-008 · Sources are read from the prose, not stored as a field — 2026-12-01
+
+**Decision.** Comparison finds sources by extracting links already present in
+chapter text. No schema field is added. Common video URL forms are reduced to a
+single id so the same source written two ways matches; everything else is
+compared as a normalised URL.
+
+**Why.** It works on libraries that exist today, with no migration and no new
+field for `sanitizeBook()` to learn. A stored source field is a reasonable
+Phase 3 or Phase 5 addition if structured source metadata is wanted, and this
+costs nothing if that happens.
+
+**Limit, stated plainly.** Links inside a note's text are not seen — notes are
+stripped with the rest of the markup, matching how the editor treats them
+elsewhere.
+
+---
+
+## D-007 · A title-only match is a weak candidate, never a merge — 2026-12-01
+
+**Decision.** Book matches carry a confidence. A shared id is `high`, shared
+chapter ids or identical chapter content is `medium`, and a matching title with
+nothing else in common is `weak` and labelled as such in the report.
+
+**Why.** Two books can share a title and be unrelated, especially across people
+and devices. Collapsing that into "the same book" is how a merge quietly
+destroys work. Surfacing it as a candidate for a person to judge costs nothing
+and is safe.
+
+---
+
+## D-006 · General-purpose application, personal library as workload — 2026-12-01
+
+**Decision.** Every feature is built for any user with any two compatible
+backups. No personal titles, categories, projects, device names or library
+contents are hardcoded. Book types, categories, tags, collections and statuses
+are user-defined. No library is treated as the master by default; the user
+chooses the destination for any merge.
+
+**Why.** The owner's clarification: Writing Studio is a public, free,
+local-first app that happens to have one demanding user. The 91 MB figure is a
+representative performance requirement, not a description of what the app
+contains. Development and testing use synthetic fixtures only.
+
+**Consequence.** Mnemosyne interoperability becomes a documented, general
+interchange format any external tool can target, and the app must remain fully
+functional without it.
+
+---
+
 ## D-005 · Deploy an allowlist, not the repository — 2026-12-01
 
 **Decision.** The Pages workflow assembles named application assets into `_site`
@@ -79,29 +129,23 @@ allowlist both assume a real one may appear locally by accident.
 
 ## Open questions
 
-These need the owner's answer and should not be settled by implementation
-convenience.
+Settled by the architectural clarification of 2026-12-01: question 1 is
+answered by D-007 (weak candidate, reported not merged) and question 2 by D-008
+(read from prose, no schema field). Question 5 is answered in principle: any
+user picks their own merge destination, so no library is the master.
 
-1. **What counts as the same book across the two devices?** With IDs already
-   diverged, matching falls back to title plus chapter content. Should a title
-   match with no content overlap be offered as a merge candidate, or only
-   reported?
+These remain open and should not be settled by implementation convenience.
 
-2. **YouTube source identity.** The brief asks to detect chapters sharing a
-   YouTube source. Sources currently appear as free text in chapter content
-   (for example `https://youtu.be/…` under a video). Should Phase 2 extract and
-   store a source URL per chapter — which touches the schema — or only detect
-   and report what it finds in the text?
+1. **Merging two edited versions of one chapter.** When both sides changed, the
+   plan is to present both and let the user choose, with no automatic winner.
+   Is side-by-side with whole-chapter selection enough, or is paragraph-level
+   merging wanted? Whole-chapter is far simpler to make safe.
 
-3. **Merging two edited versions of one chapter.** When both sides changed, the
-   plan is to present both and let the owner choose, with no automatic winner.
-   Is a side-by-side diff with whole-chapter selection enough, or is
-   paragraph-level merging wanted?
+2. **Restore semantics.** Should "restore entire library" replace the current
+   library outright (after a recovery backup is downloaded), or only restore
+   into an empty library? Replacing is more useful and more dangerous.
 
-4. **Restore semantics.** Should "restore entire library" replace the current
-   library outright (after a recovery backup), or restore into an empty library
-   only?
-
-5. **Where do laptop and iPad libraries end up?** Is the goal one consolidated
-   library that both devices then hold a copy of, or does each device keep its
-   own scope?
+3. **How much of a differing chapter should the report show?** It currently
+   reports word counts on each side. Showing the differing text would make
+   judgement easier but puts manuscript content into a view that can be saved
+   to a file — the saved report deliberately excludes manuscript text today.

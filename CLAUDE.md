@@ -6,14 +6,20 @@ or writes library data.
 
 ## What this is
 
-A personal book-writing app for a research library of ~91 MB. Vanilla HTML, CSS
-and JavaScript — no framework, no build step, no server, no accounts. It is an
-offline-capable PWA hosted on GitHub Pages, and it holds the owner's only copy
-of work that matters.
+A general-purpose, free, local-first book-writing app, published for anyone to
+use. Vanilla HTML, CSS and JavaScript — no framework, no build step, no server,
+no accounts. It is an offline-capable PWA hosted on GitHub Pages, and for every
+user it holds the only copy of work that matters.
+
+Build every feature for any user and any compatible backup. Never hardcode a
+particular person's book titles, categories, projects, devices or library
+contents. Types, categories, tags, collections and statuses are user-defined;
+no library is the master by default.
 
 ```
 index.html           markup, toolbar, modals
-js/app.js            the entire application, one IIFE
+js/app.js            the application, one IIFE
+js/compare.js        read-only library comparison; pure, runs in Node too
 css/styles.css       all styling, themed with CSS custom properties
 sw.js                service worker: network first, cache as offline fallback
 manifest.webmanifest PWA manifest
@@ -27,9 +33,10 @@ docs/                schema, status, tasks, decisions
 server-side copy. A bug that corrupts storage destroys work. Treat anything that
 writes to IndexedDB as the highest-risk code in the repository.
 
-**Never commit library data.** Backups contain the full private research
-library. `.gitignore` covers the obvious names; do not work around it. No real
-backup should be copied into this repository or a container.
+**Never commit library data.** Backups contain a user's full manuscripts.
+`.gitignore` covers the obvious names; do not work around it. No real backup
+should be copied into this repository or a container — develop and test against
+synthetic fixtures only.
 
 **Never deploy without approval.** Work on a development branch. `main` deploys
 to the live site on push.
@@ -62,7 +69,9 @@ behaviour is a regression, however much cleaner it reads.
 
 ## Testing
 
-Use synthetic libraries, never real data. Drive the real app in a browser rather
+Use synthetic libraries, never real data. `js/compare.js` is dependency-free and
+can be required directly in Node, which makes engine-level tests fast; the UI
+still needs a browser. Drive the real app in a browser rather
 than asserting on functions in isolation — most bugs here have been UI and
 storage behaviour, not logic.
 

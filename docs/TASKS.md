@@ -1,8 +1,12 @@
 # Tasks
 
 Phased plan for the library management upgrade. Phase 2 is prioritised because
-consolidating the independently maintained laptop and iPad libraries is the
-owner's immediate need.
+consolidating two independently maintained libraries is the most pressing gap.
+
+Writing Studio is a general-purpose application: every feature here is built
+for any user with any two compatible backups. No personal titles, categories,
+devices or library contents are hardcoded, and development uses synthetic
+fixtures only.
 
 Each phase is a reviewable unit: built on `claude/library-manager`, tested
 against synthetic libraries, and not merged to `main` without approval.
@@ -22,31 +26,34 @@ against synthetic libraries, and not merged to `main` without approval.
 
 ---
 
-## Phase 2 — Library Manager — **next, highest value**
+## Phase 2 — Library Manager — **in progress**
 
-The goal: merge the laptop and iPad libraries without losing or silently
-overwriting anything.
+The goal: let any user consolidate two compatible libraries without losing or
+silently overwriting anything. No library is the master by default.
 
-### 2.1 Identity and comparison (read-only, nothing is modified)
+### 2.1 Identity and comparison (read-only) — **done**
 
-- [ ] Content hashing for books and chapters, ignoring volatile fields
-- [ ] A comparison engine producing, for two libraries:
-  - matching book IDs · matching chapter IDs · exact duplicate content by hash
-  - matching book titles · matching chapter titles · books with overlapping
-    chapters · chapters sharing a YouTube source · independently edited versions
-    (same identity, different content, both changed since any common ancestor)
-  - unique books and chapters · empty and untitled records
-- [ ] A comparison report view: side by side, nothing written to storage
-- [ ] Tests over synthetic libraries covering every category above
+- [x] Content fingerprints for books and chapters (`js/compare.js`)
+- [x] A comparison engine detecting, for any two libraries:
+  - [x] matching book IDs · matching chapter IDs
+  - [x] exact duplicate content (hash-bucketed, confirmed by content equality)
+  - [x] matching book titles · matching chapter titles
+  - [x] books with overlapping chapters
+  - [x] chapters citing the same source, including normalised video URLs
+  - [x] independently edited versions, with neither side preferred
+  - [x] unique books and chapters · empty and untitled records
+  - [x] the same id used for different books on each side (a merge must remap)
+- [x] Read-only report view; a saved report carries structure, not manuscripts
+- [x] 38 engine tests and 15 browser tests over synthetic fixtures
 
-A real obstacle, stated plainly: **today's imports mint fresh IDs**, so books
-already imported on either device no longer share an ID with their origin.
-Matching therefore cannot rely on IDs alone and must fall back to content and
-title heuristics. Preserving IDs from now on helps future merges, not this one.
+Obstacle, stated plainly: **imports mint fresh IDs today**, so a book copied
+between devices no longer shares an ID with its origin. Matching therefore
+falls back to chapter content and then titles, each carrying a confidence.
+Preserving IDs from Phase 2.2 onward helps future merges, not existing ones.
 
-### 2.2 Import modes
+### 2.2 Import modes — next
 
-- [ ] **Compare only** — report, change nothing (2.1)
+- [x] **Compare only** — report, change nothing (2.1)
 - [ ] **Import as copies** — today's behaviour, preserved verbatim as an
       explicit choice and kept as the default
 - [ ] **Import selected books** — choose which books come across
@@ -70,11 +77,13 @@ title heuristics. Preserving IDs from now on helps future merges, not this one.
 - [ ] Optional fields, all backward compatible and all absent by default:
       type · status · description · primary category · secondary categories ·
       tags · related books · research objectives · pinned · priority
-- [ ] Vocabularies for type (living research collection, source anthology,
-      monthly research journal, original manuscript, working draft, study
+- [ ] **User-defined** types, categories, tags and collections. Ships with
+      suggested vocabularies — type (living research collection, source
+      anthology, periodical journal, original manuscript, working draft, study
       notebook, reference volume, conversation archive, completed publication)
       and status (collecting, developing, writing, revising, complete,
-      perpetual collection, on hold, archived)
+      perpetual collection, on hold, archived) — which the user can edit,
+      extend or ignore. None are fixed in code as the only options.
 - [ ] Existing books stay unclassified until the owner assigns metadata
 - [ ] **Update `sanitizeBook()` in the same change** — it is a whitelist, so new
       fields are dropped on import until it is taught about them
@@ -91,11 +100,13 @@ title heuristics. Preserving IDs from now on helps future merges, not this one.
 
 ---
 
-## Phase 5 — Mnemosyne interoperability
+## Phase 5 — External tool interchange (Mnemosyne and others)
 
-- [ ] A versioned JSON interchange format: research source metadata, YouTube
-      transcripts, source URLs, tags and categories, suggested destination
-      books, analytical outputs, stable source identifiers
+- [ ] A documented, versioned JSON interchange format any external tool can
+      target: research source metadata, transcripts, source URLs, tags and
+      categories, suggested destination books, analytical outputs, stable
+      source identifiers
+- [ ] The app stays fully functional without any external tool
 - [ ] A Research Inbox for reviewing incoming material and assigning it to books
 - [ ] Nothing is written into an existing manuscript automatically
 - [ ] No cloud server, no API credentials in browser-side JavaScript

@@ -53,6 +53,10 @@ books between them.
   as PDF; notes and images come through
 - **Backup / import** — download the whole library as JSON; import a backup, or
   a Markdown, text or HTML file as a new book
+- **Compare libraries** — check this library against a backup from another
+  device and see what matches, what differs and what is unique to each, without
+  changing either. Where both sides have been edited, neither is assumed to be
+  the newer one
 
 ## Where the data lives
 

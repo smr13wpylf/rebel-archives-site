@@ -6,19 +6,24 @@ substance to [CLAUDE.md](CLAUDE.md); read that for the fuller version and
 
 ## Project
 
-A personal book-writing PWA: vanilla HTML/CSS/JS, no build step, no server, no
-dependencies. Storage is IndexedDB (`rebelArchives` → store `state` → key `db`),
-with a legacy `localStorage` key migrated on first load. Hosted on GitHub Pages.
+A general-purpose, free, local-first book-writing PWA, published for anyone to
+use: vanilla HTML/CSS/JS, no build step, no server, no dependencies. Build every
+feature for any user and any compatible backup — never hardcode a particular
+person's titles, categories, projects, devices or library contents.
 
-- `index.html` · `js/app.js` (whole app, one IIFE) · `css/styles.css` ·
-  `sw.js` · `manifest.webmanifest` · `icons/` · `docs/`
+Storage is IndexedDB (`rebelArchives` → store `state` → key `db`), with a
+legacy `localStorage` key migrated on first load. Hosted on GitHub Pages.
+
+- `index.html` · `js/app.js` (app, one IIFE) · `js/compare.js` (pure, read-only
+  comparison; requirable in Node) · `css/styles.css` · `sw.js` ·
+  `manifest.webmanifest` · `icons/` · `docs/`
 
 ## Hard constraints
 
 1. **The library is irreplaceable.** No server copy exists. Code that writes to
    IndexedDB is the highest-risk code here.
-2. **Never commit or publish library data.** Backups hold the full private
-   research library.
+2. **Never commit or publish library data.** Backups hold a user's full
+   manuscripts. Develop and test against synthetic fixtures only.
 3. **Never push to `main` or deploy without explicit approval.** Push to `main`
    deploys to production. Use a development branch.
 4. **Preserve existing features.** The app is in daily use.
