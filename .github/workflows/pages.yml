@@ -28,10 +28,39 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      # Publish an explicit allowlist of application assets rather than the
+      # whole repository. Anything not named here — documentation, notes, or a
+      # private library backup committed by mistake — cannot reach the public
+      # site. Adding a new asset to the app means adding it here and to SHELL
+      # in sw.js.
+      - name: Assemble the public site
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site
+          for f in index.html sw.js manifest.webmanifest; do
+            test -f "$f" || { echo "missing required asset: $f" >&2; exit 1; }
+            cp "$f" _site/
+          done
+          for d in css js icons; do
+            test -d "$d" || { echo "missing required directory: $d" >&2; exit 1; }
+            cp -r "$d" _site/
+          done
+          echo "Publishing:"
+          find _site -type f | sort
+
+      - name: Refuse to publish anything that looks like library data
+        run: |
+          set -euo pipefail
+          if find _site -type f \( -name '*backup*.json' -o -name '*.env' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
+            echo "Refusing to deploy: private-looking files staged for publication." >&2
+            exit 1
+          fi
+
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
 
       - name: Deploy
         id: deployment
