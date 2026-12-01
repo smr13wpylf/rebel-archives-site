@@ -28,7 +28,8 @@ no real library is available in development, by design.
 index.html           markup, toolbar, modals
 js/app.js            the application, one IIFE
 js/compare.js        read-only library comparison; pure, runs in Node too
-tests/               synthetic fixtures and engine tests (never published)
+js/merge.js          merge planning and restore validation; pure, runs in Node too
+tests/               fixtures, engine and browser suites (never published)
 css/styles.css       all styling, themed with CSS custom properties
 sw.js                service worker: network first, cache as offline fallback
 manifest.webmanifest PWA manifest
@@ -62,7 +63,11 @@ behaviour is a regression, however much cleaner it reads.
   otherwise users keep the old version offline.
 - Adding a new published asset means updating **three** places: `SHELL` in
   `sw.js`, the allowlist in `.github/workflows/pages.yml`, and any markup
-  reference.
+  reference. The workflow copies whole `css/`, `js/` and `icons/` directories,
+  so a new file inside one of those needs no workflow change.
+- Chapter HTML from an imported file is data: parse it with `DOMParser` and
+  insert text with `textContent`. Never assign it to a live element's
+  `innerHTML` (D-016).
 
 ## Handling library content
 
@@ -78,19 +83,23 @@ behaviour is a regression, however much cleaner it reads.
 
 ## Testing
 
-Use synthetic libraries, never real data. `js/compare.js` is dependency-free and
-can be required directly in Node, which makes engine-level tests fast; the UI
-still needs a browser. Drive the real app in a browser rather
+Use synthetic libraries, never real data. `js/compare.js` and `js/merge.js` are
+dependency-free and can be required directly in Node, which makes engine-level
+tests fast; the UI still needs a browser. Drive the real app in a browser rather
 than asserting on functions in isolation — most bugs here have been UI and
 storage behaviour, not logic.
 
 ```bash
-node tests/compare.test.js   # engine suite, no dependencies — run this first
+node tests/run-all.js                                  # engine suites, then browser suites if Playwright is found
+NODE_PATH=$(npm root -g) node tests/run-all.js         # point it at a Playwright install
+NODE_PATH=$(npm root -g) node tests/run-all.js --scale # adds the ~156 MB suites (minutes, about 1 GB RAM)
+node tests/compare.test.js                             # or any single suite
 ```
 
-Browser checks drive `file:///…/index.html` with Playwright against the
-Chromium at `/opt/pw-browsers/chromium`. They are not committed, because the
-app deliberately has no dependencies; write them in a scratch directory.
+The browser suites in `tests/browser/` drive `file:///…/index.html` with
+Playwright against the Chromium at `/opt/pw-browsers/chromium` (override with
+`CHROMIUM`). Playwright is a test-only tool, not an app dependency, and nothing
+under `tests/` is published. See [tests/README.md](tests/README.md).
 
 State plainly whether a result came from real hardware or from headless
 Chromium. iPad and Safari behaviour **cannot** be established from a Linux

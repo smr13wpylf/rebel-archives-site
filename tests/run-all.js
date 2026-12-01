@@ -1,0 +1,32 @@
+/* Run every suite.   node tests/run-all.js            quick set
+                      node tests/run-all.js --scale    also the 156 MB suites (minutes, ~1 GB RAM)
+   The Node suites need nothing. The browser suites need Playwright and a
+   Chromium: NODE_PATH=$(npm root -g) node tests/run-all.js  (CHROMIUM=/path to override). */
+const { spawnSync } = require('child_process');
+const path = require('path');
+
+const scale = process.argv.includes('--scale');
+const suites = [
+  ['node', 'compare.test.js'],
+  ['node', 'merge.test.js'],
+  ['browser', 'browser/smoke.browser.js'],
+  ['browser', 'browser/import.browser.js'],
+  ['browser', 'browser/merge.browser.js'],
+  ['browser', 'browser/restore.browser.js']
+];
+if (scale) suites.push(['node', 'merge.scale.test.js'], ['browser', 'browser/scale.browser.js']);
+
+let playwright = true;
+try { require.resolve('playwright'); } catch (e) { playwright = false; }
+
+let failed = 0;
+suites.forEach(([kind, file]) => {
+  if (kind === 'browser' && !playwright) { console.log(`SKIP  ${file}  (Playwright not found; set NODE_PATH)`); return; }
+  process.stdout.write(`RUN   ${file} ... `);
+  const r = spawnSync('node', [path.join(__dirname, file)], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  const last = (r.stdout || '').trim().split('\n').filter(l => /passed/.test(l)).pop() || '(no summary)';
+  console.log(r.status === 0 ? 'ok   ' + last : 'FAILED  ' + last);
+  if (r.status !== 0) { failed++; console.log((r.stdout || '').split('\n').filter(l => /FAIL/.test(l)).join('\n') + (r.stderr || '')); }
+});
+console.log(failed ? `\n${failed} suite(s) failed` : '\nall suites passed');
+process.exit(failed ? 1 : 0);

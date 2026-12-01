@@ -6,46 +6,21 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 ---
 
-# NEXT ASSIGNMENT — Phase 2.2b · Merge and restore
+# NEXT — a decision, then Phase 3
 
-No open questions block this; decisions are
-[D-010](DECISIONS.md), [D-011](DECISIONS.md) and [D-012](DECISIONS.md), and the
-safety machinery already exists from 2.2a — reuse it, do not rebuild it:
-`buildRecoveryFile()` / `downloadRecovery()` (verified recovery file, confirmed
-by the person), `libraryStamp()`, `commitNewBooks()` (atomic write; generalise it
-to "commit a candidate library" for merge and restore), and the import dialog
-pattern in `openImportDialog()`.
+**Decide first: the storage ceiling** ([D-014](DECISIONS.md)). A library above
+about 127 MiB cannot be saved in Chromium, and the owner's 91 MB library plus
+a 65 MB file is over it. Nothing else on the roadmap makes this smaller, and
+Phase 3 metadata adds to it. The options are laid out in D-014; none should be
+started without approval, because per-book storage migrates the only copy of
+the work.
 
-## Build
+**Independent of that decision, and worth doing soon:** close the editor's
+`innerHTML` gap ([D-016](DECISIONS.md)): sanitise or sandbox stored chapter
+HTML when it is rendered, without changing what is stored, and extend
+`merge.browser.js`'s hostile-markup check to opening the chapter.
 
-**1 · Merge** — pick the destination (no library is the master). Pair books using
-the comparison report. Per differing chapter: keep this version, keep the file's,
-or keep both (the other becomes a new chapter, fresh id, visibly labelled).
-Never auto-resolve. Chapters unique to one side are added, never dropped.
-Expandable side-by-side preview per differing chapter, built from extracted
-text with `textContent`, never chapter HTML in `innerHTML`. Apply only after a
-preview of the whole result, a confirmed recovery file, and an atomic commit.
-
-**2 · Restore** — replace the whole library from a backup, ids preserved. Allowed
-into a non-empty library only with explicit confirmation naming counts on both
-sides, full validation first (reject, do not repair), a confirmed recovery file,
-and an atomic commit. Report id collisions and any remap.
-
-**3 · Reports** — saved comparison/merge reports keep excluding manuscript text
-(`stripReportContent()`).
-
-## Acceptance
-
-- [ ] Nothing is written before the final confirmation; cancel leaves storage
-      byte-identical
-- [ ] Keep-this / keep-file / keep-both each verified on a divergent chapter
-- [ ] Restore into a non-empty library blocked until validation passes and the
-      recovery file is confirmed; invalid files rejected with storage untouched
-- [ ] Simulated write failure leaves storage and memory unchanged, and says so
-- [ ] Merge and restore results survive a reload
-- [ ] `sanitizeBook()` and the schema doc updated if anything new is stored
-- [ ] Existing 38 engine tests, the import dialog checks and smoke checks pass;
-      new engine logic (pairing, chapter plan) is pure and tested in Node
+**Then Phase 3 — book metadata** (below). Remember `sanitizeBook()`.
 
 ---
 
@@ -65,7 +40,9 @@ overwriting anything. No library is the master by default.
   15 browser checks.
 - **2.2a Import modes, selective import, recovery** — **done**. Import dialog,
   recovery file confirmed by the person, atomic commit, 40 browser checks.
-- **2.2b Merge and restore** — **next**, specified above.
+- **2.2b Merge and restore** — **done**. Chapter-level merge with previews and
+  repeatability, restore behind four gates, 198 quick checks plus the 156 MB
+  suites. Surfaced the storage ceiling (D-014).
   Merge selected books and chapters with per-conflict controls; restore an
   entire library from backup preserving ids. Never auto-resolve by newer or
   longer. Any id collision that forces a remap is recorded in the report and in

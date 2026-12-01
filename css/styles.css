@@ -996,3 +996,28 @@ body.focus-mode .page {
 .import-recovery-row { display: flex; gap: 8px; margin: 6px 0; }
 .import-status { margin: 10px 2px 0; min-height: 1.2em; font-size: 13px; color: var(--ink-soft); }
 .import-status-bad { color: #c0392b; }
+
+/* ---------- Merge and restore ---------- */
+.btn-danger-solid { background: #c0392b; border-color: #c0392b; color: #fff; font-weight: 600; }
+.btn-danger-solid:disabled { opacity: .5; }
+.merge-summary p { margin: 0 0 8px; font-size: 13.5px; }
+.merge-card { margin-bottom: 10px; }
+.merge-undecided { border-left: 3px solid #c0392b; }
+.merge-select {
+  display: block; max-width: 100%; margin: 8px 0 2px; padding: 6px 8px; font: inherit; font-size: 13px;
+  color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+}
+.merge-row { padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.merge-row .merge-select { display: inline-block; margin: 4px 8px 4px 0; }
+.merge-check { cursor: pointer; }
+.merge-sidebyside { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.merge-pane { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); padding: 8px 10px; }
+.merge-pane-head { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.merge-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; font-family: var(--serif); font-size: 13.5px; line-height: 1.55; }
+.merge-order { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12.5px; }
+.merge-order summary { cursor: pointer; font-weight: 600; }
+.merge-order-list { margin: 6px 0 0; padding-left: 22px; }
+.merge-tag { font-size: 10.5px; padding: 1px 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--ink-soft); }
+.merge-tag-new, .merge-tag-alternate, .merge-tag-replaced { border-color: var(--accent); color: var(--accent); }
+.import-typed { margin-left: 6px; padding: 5px 8px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+@media (max-width: 640px) { .merge-sidebyside { grid-template-columns: 1fr; } }

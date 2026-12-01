@@ -182,3 +182,19 @@ The two figures in bold are the ones that constrain future work:
 
 A per-book record layout would fix both, but it is a migration of the primary
 store and is explicitly deferred until a real device test shows it is needed.
+
+
+## Merge and restore (Phase 2.2b)
+
+- **Restore** keeps book and chapter ids exactly as in the file (ids that
+  collide inside the file are renumbered and reported), and keeps this device's
+  `settings`. It goes through `sanitizeBook(raw, index, true)`, so the
+  whitelist applies: any field not named there is still dropped. A book with no
+  `spine` gets a colour from its position in the file, so restoring the same
+  file twice gives identical bytes.
+- **Merge** changes a book it merges into in exactly two fields, `chapters` and
+  `updatedAt` (plus `lastTotalWords`, recomputed). Books it adds keep the file's
+  ids unless they collide with a book here. Every chapter it inserts either
+  keeps its file id or gets a fresh one if that id is already used in the book.
+- **Size ceiling.** The library is one IndexedDB value; Chromium refuses more
+  than 133,169,152 bytes of it. See [D-014](DECISIONS.md).

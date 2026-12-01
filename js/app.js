@@ -182,8 +182,10 @@
 
   function countWordsInHTML(html) {
     if (!html) return 0;
-    var tmp = document.createElement('div');
-    tmp.innerHTML = html;
+    // Parsed in an inert document: chapter HTML can come from an imported file,
+    // and assigning it to a live element's innerHTML runs <img onerror=…> even
+    // when the element is never attached to the page.
+    var tmp = new DOMParser().parseFromString('<!doctype html><body>' + html, 'text/html').body;
     // Block elements need separating whitespace so "…end</p><p>Start…" isn't one word.
     var blocks = tmp.querySelectorAll('p,h1,h2,h3,blockquote,li,br,div');
     for (var i = 0; i < blocks.length; i++) blocks[i].insertAdjacentText('beforeend', ' ');
@@ -1733,14 +1735,17 @@
 
   /* Rebuild a book from whatever an imported file happens to contain: fields
      may be missing, renamed, or of the wrong type. */
-  function sanitizeBook(raw, index) {
+  function sanitizeBook(raw, index, keepIds) {
+    // keepIds is for restore and merge, where ids are what let two libraries
+    // recognise the same book. Plain import still always mints fresh ones.
+    function idOf(x) { return keepIds && typeof x.id === 'string' && x.id ? x.id : uid(); }
     if (!raw || typeof raw !== 'object') return null;
 
     var chapters = (Array.isArray(raw.chapters) ? raw.chapters : []).map(function (ch) {
       if (typeof ch === 'string') return { id: uid(), title: '', content: ch };
       if (!ch || typeof ch !== 'object') return null;
       return {
-        id: uid(),
+        id: idOf(ch),
         title: typeof ch.title === 'string' ? ch.title : '',
         content: typeof ch.content === 'string' ? ch.content : ''
       };
@@ -1748,10 +1753,10 @@
     if (!chapters.length) chapters.push(newChapter('Chapter 1'));
 
     var book = {
-      id: uid(), // always fresh, so an import can never overwrite a current book
+      id: idOf(raw), // fresh unless keepIds, so a plain import can never overwrite a current book
       title: (typeof raw.title === 'string' && raw.title.trim()) ? raw.title : 'Untitled book',
       author: typeof raw.author === 'string' ? raw.author : '',
-      spine: typeof raw.spine === 'string' ? raw.spine : SPINE_COLORS[(db.books.length + index) % SPINE_COLORS.length],
+      spine: typeof raw.spine === 'string' ? raw.spine : SPINE_COLORS[((keepIds ? 0 : db.books.length) + index) % SPINE_COLORS.length],
       createdAt: Number(raw.createdAt) || Date.now(),
       updatedAt: Number(raw.updatedAt) || Date.now(),
       goalWords: Number(raw.goalWords) > 0 ? Number(raw.goalWords) : 500,
@@ -1766,13 +1771,17 @@
   }
 
   /* Accept a full backup, a bare array of books, or a single book object. */
+  function rawListFromJSON(data) {
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.books)) return data.books;
+    if (data && Array.isArray(data.chapters)) return [data];
+    return null;
+  }
+
   function booksFromJSON(data) {
-    var list = null;
-    if (Array.isArray(data)) list = data;
-    else if (data && Array.isArray(data.books)) list = data.books;
-    else if (data && Array.isArray(data.chapters)) list = [data];
+    var list = rawListFromJSON(data);
     if (!list) return null;
-    return list.map(sanitizeBook).filter(Boolean);
+    return list.map(function (b, i) { return sanitizeBook(b, i); }).filter(Boolean);
   }
 
   /* Turn a Markdown / plain-text document into a book, splitting chapters on
@@ -1888,12 +1897,17 @@
     reader.readAsText(file);
   });
 
-  /* ---------------- Import dialog (Phase 2.2a) ----------------
-     Modes: "copies" (every book in the file) and "selected" (ticked books).
-     Both only ever append fresh-id copies, so nothing already in the library
-     can be modified by either. The dialog previews, requires a recovery file
-     first, and writes through commitNewBooks(), which changes neither storage
-     nor memory unless the IndexedDB transaction completes. */
+  /* ---------------- Import dialog (Phase 2.2) ----------------
+     Modes:
+       copies   every book in the file, appended as fresh-id copies
+       selected the ticked books, appended as fresh-id copies
+       merge    combine the file into this library, chapter by chapter
+       restore  replace this library with the file's, ids preserved
+     The first two only ever append, so nothing already here can change.
+     Merge and restore can change what is here, so all four share one gate:
+     a preview, a recovery file the person confirms they saved, and a single
+     atomic write (commitBooks) that touches neither storage nor memory unless
+     the IndexedDB transaction completes. */
 
   var importModal = $('#import-modal');
   var importBody = $('#import-body');
@@ -1903,8 +1917,38 @@
   var pendingImport = null;
   var importBusy = false;
 
-  /* Cheap fingerprint of what the recovery file contains, to notice the
-     library changing between "download recovery" and "import". */
+  /* The library is stored as one IndexedDB value, and Chromium refuses a value
+     larger than this (measured: a 121 MB library saved, a 144 MB one aborted
+     with "serialized keys and/or value are too large"). Other browsers differ
+     and are untested. It is a warning threshold, not a gate: a save past the
+     limit fails safely, but it is better to say so before the person has
+     downloaded a recovery file for nothing. */
+  var IDB_VALUE_LIMIT = 133169152;
+
+  function estimateLibraryBytes(books) {
+    var n = 1024;
+    books.forEach(function (b) {
+      n += 1024 + (typeof b.cover === 'string' ? b.cover.length : 0);
+      b.chapters.forEach(function (c) { n += 64 + c.content.length + c.title.length; });
+    });
+    return n;
+  }
+
+  function nextLibraryBooks(p) {
+    if (p.mode === 'merge') return p.plan ? p.plan.result.books : db.books;
+    if (p.mode === 'restore') return keptBooks(p);
+    return db.books.concat(chosenImportBooks());
+  }
+
+  function describeWriteError(err) {
+    if (err && /too large/i.test(err.message || '')) {
+      return 'the library would be larger than this browser can store in one piece (' + err.message + ')';
+    }
+    return err && err.name ? err.name : 'storage error';
+  }
+
+  /* Cheap fingerprint of the library, to notice it changing between "download
+     recovery" (or opening the dialog) and the write. */
   function libraryStamp() {
     return db.books.map(function (b) {
       return b.id + ':' + b.updatedAt + ':' + b.chapters.length + ':' + b.lastTotalWords;
@@ -1936,40 +1980,82 @@
     var p = pendingImport;
     if (!p) return [];
     if (p.mode === 'copies') return p.books.slice();
-    return p.books.filter(function (b, i) { return p.picked[i]; });
+    if (p.mode === 'selected') return p.books.filter(function (b, i) { return p.picked[i]; });
+    return [];
   }
 
   function needsRecovery() { return db.books.length > 0; }
 
+  function keptBooks(p) {
+    // Ids preserved (restore and merge), made unique within the file.
+    if (!p.kept) {
+      var sane = p.rawList.map(function (b, i) { return sanitizeBook(b, i, true); }).filter(Boolean);
+      var u = RebelMerge.uniqueIds(sane, uid);
+      p.kept = u.books;
+      p.keptRemaps = u.remaps;
+    }
+    return p.kept;
+  }
+
   function canApplyImport() {
     var p = pendingImport;
-    if (!p || importBusy || !chosenImportBooks().length) return false;
-    return !needsRecovery() || p.recovery.state === 'confirmed';
+    if (!p || importBusy) return false;
+    if (needsRecovery() && p.recovery.state !== 'confirmed') return false;
+    if (p.mode === 'merge') return !!(p.plan && p.plan.ready && !p.plan.noop);
+    if (p.mode === 'restore') {
+      return !!(p.validation && p.validation.ok) &&
+        (!needsRecovery() || p.typed.trim().toLowerCase() === 'replace');
+    }
+    return chosenImportBooks().length > 0;
   }
+
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
 
   function refreshImport() {
     var p = pendingImport;
     if (!p) return;
     p.listBox.hidden = p.mode !== 'selected';
+    p.mergeBox.hidden = p.mode !== 'merge';
+    p.restoreBox.hidden = p.mode !== 'restore';
+    p.preview.parentNode.hidden = p.mode === 'merge' || p.mode === 'restore';
 
-    var chosen = chosenImportBooks();
-    p.preview.innerHTML = '';
-    if (!chosen.length) {
-      p.preview.appendChild(el('p', null, 'No books selected yet.'));
-    } else {
-      p.preview.appendChild(el('p', null, chosen.length + ' book' + (chosen.length === 1 ? '' : 's') +
-        ' will be added to this library as new copies:'));
-      var ul = el('ul', 'import-titles');
-      chosen.slice(0, 12).forEach(function (b) { ul.appendChild(el('li', null, b.title)); });
-      p.preview.appendChild(ul);
-      if (chosen.length > 12) p.preview.appendChild(el('div', 'compare-sub', '…and ' + (chosen.length - 12) + ' more'));
+    if (p.mode === 'merge') renderMerge(p);
+    else if (p.mode === 'restore') renderRestore(p);
+    else {
+      var chosen = chosenImportBooks();
+      p.preview.innerHTML = '';
+      if (!chosen.length) {
+        p.preview.appendChild(el('p', null, 'No books selected yet.'));
+      } else {
+        p.preview.appendChild(el('p', null, plural(chosen.length, 'book') +
+          ' will be added to this library as new copies:'));
+        var ul = el('ul', 'import-titles');
+        chosen.slice(0, 12).forEach(function (b) { ul.appendChild(el('li', null, b.title)); });
+        p.preview.appendChild(ul);
+        if (chosen.length > 12) p.preview.appendChild(el('div', 'compare-sub', '…and ' + (chosen.length - 12) + ' more'));
+      }
+      p.preview.appendChild(el('p', 'compare-sub',
+        'Nothing already in your library is changed, renamed, merged or removed by this import.'));
     }
-    p.preview.appendChild(el('p', 'compare-sub',
-      'Nothing already in your library is changed, renamed, merged or removed by this import.'));
+
+    p.sizeBox.innerHTML = '';
+    if (!(p.mode === 'restore' && !p.validation.ok)) {
+      var estimate = estimateLibraryBytes(nextLibraryBooks(p));
+      if (estimate > IDB_VALUE_LIMIT) {
+        p.sizeBox.appendChild(el('p', 'compare-warning',
+          'The library after this would be about ' + Math.round(estimate / 1e6) + ' MB. Chromium-based browsers (Chrome, Edge, most Android browsers) ' +
+          'refuse to store more than about ' + Math.round(IDB_VALUE_LIMIT / 1048576) + ' MiB in one piece, and Writing Studio stores the library in one piece, ' +
+          'so saving is expected to fail here. A failed save changes nothing, so no work is at risk, but this cannot complete in such a browser. ' +
+          'Other browsers may differ; this has not been tested on Safari.'));
+      }
+    }
 
     renderRecovery();
     importApply.disabled = !canApplyImport();
-    importApply.textContent = chosen.length > 1 ? 'Import ' + chosen.length + ' books' : 'Import book';
+    importApply.className = 'btn ' + (p.mode === 'restore' ? 'btn-danger-solid' : 'btn-primary');
+    if (p.mode === 'merge') importApply.textContent = 'Apply merge';
+    else if (p.mode === 'restore') importApply.textContent = 'Replace library with ' + plural(keptBooks(p).length, 'book');
+    else importApply.textContent = chosenImportBooks().length > 1 ? 'Import ' + chosenImportBooks().length + ' books' : 'Import book';
   }
 
   function renderRecovery() {
@@ -1999,7 +2085,7 @@
     // or where it went. So the app says only what it did, and asks the person.
     box.appendChild(el('p', 'compare-sub',
       'Your browser was asked to download ' + r.filename + ' (' + Math.round(r.bytes / 1024).toLocaleString() +
-      ' KB, ' + db.books.length + ' book' + (db.books.length === 1 ? '' : 's') + '). ' +
+      ' KB, ' + plural(db.books.length, 'book') + '). ' +
       'Browsers do not tell this app whether a download finished or where it went — look for the file in your downloads before continuing.'));
     var label = el('label', 'import-confirm');
     var cb = document.createElement('input');
@@ -2033,13 +2119,317 @@
     refreshImport();
   }
 
+  /* ---- merge panel ---- */
+
+  var DOUBT_TEXT = {
+    titleOnly: 'Same title only — nothing else in common, so this may be a different book.',
+    idCollision: 'Shares an id with a book here but nothing else — probably a different book.',
+    contentOnly: 'Shares some identical chapter text, but not the title — it may only reuse a chapter.'
+  };
+  var TAG_LABEL = { 'this': 'here', 'new': 'new from file', alternate: 'other version', replaced: 'file’s version' };
+
+  /* Plain text of a chapter for side-by-side reading. Parsed by DOMParser,
+     which never runs scripts or loads images, then read back through
+     textContent: manuscript HTML is never inserted into the page. */
+  function chapterPlainText(html) {
+    var doc = new DOMParser().parseFromString('<!doctype html><body>' + html, 'text/html');
+    doc.querySelectorAll('script,style').forEach(function (n) { n.remove(); });
+    doc.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote,div,br').forEach(function (n) { n.append('\n\n'); });
+    return doc.body.textContent.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  var PREVIEW_CHARS = 6000;
+  function previewPane(title, summary) {
+    var pane = el('div', 'merge-pane');
+    pane.appendChild(el('div', 'merge-pane-head', title + ' — ' + summary.words.toLocaleString() + ' words'));
+    var text = chapterPlainText(summary.content);
+    var cut = text.length > PREVIEW_CHARS;
+    pane.appendChild(el('div', 'merge-text', cut ? text.slice(0, PREVIEW_CHARS) + '…' : (text || '(no text)')));
+    if (cut) pane.appendChild(el('div', 'compare-sub', 'Showing the first ' + PREVIEW_CHARS.toLocaleString() + ' characters.'));
+    return pane;
+  }
+
+  function mergeOptions(p) {
+    return {
+      now: Date.now(), label: p.label, makeId: uid,
+      finalizeBook: function (b) { b.lastTotalWords = bookTotalWords(b); return b; }
+    };
+  }
+
+  function decideBook(p, ri, value) {
+    var parts = String(value).split(':');
+    p.decisions.books[ri] = parts[0] === 'merge' ? { action: 'merge', target: Number(parts[1]) } : { action: parts[0] };
+    refreshImport();
+  }
+
+  function renderMerge(p) {
+    var box = p.mergeBox;
+    var scroll = importBody.scrollTop;
+    var active = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+    box.innerHTML = '';
+
+    var plan = p.plan = RebelMerge.plan(p.analysis, p.decisions, mergeOptions(p));
+    var t = plan.totals;
+
+    box.appendChild(el('h3', 'compare-group-title', 'Combine the file into this library'));
+    box.appendChild(el('p', 'compare-sub',
+      'This changes this library; the file is never modified. To merge the other way, run this on the device that should hold the result. ' +
+      'Where two versions of a chapter differ, neither is assumed newer — by default both are kept.'));
+
+    var sum = el('div', 'merge-summary');
+    if (plan.needsDecision.length) {
+      sum.appendChild(el('p', 'compare-warning', plural(plan.needsDecision.length, 'book') +
+        ' could be the same as a book here but the evidence is weak. Choose what to do with each; nothing is merged until you do.'));
+    }
+    plan.problems.forEach(function (m) { sum.appendChild(el('p', 'compare-warning', m)); });
+    if (plan.noop && plan.ready) {
+      sum.appendChild(el('p', null, 'Nothing to merge — everything in this file is already here.'));
+    } else if (!plan.noop) {
+      sum.appendChild(el('p', null, 'This merge will: combine ' + plural(t.booksMerged, 'book') + ', add ' + plural(t.booksAdded, 'new book') +
+        '; add ' + plural(t.chaptersAdded, 'chapter') + ' to combined books, keep ' + plural(t.alternatesKept, 'other version') +
+        ' of differing chapters; skip ' + plural(t.duplicatesSkipped + t.chaptersIdentical, 'chapter') + ' already here. Nothing is deleted.'));
+      if (t.chaptersReplaced) {
+        sum.appendChild(el('p', 'compare-warning', plural(t.chaptersReplaced, 'chapter') +
+          ' here will be overwritten with the file’s version. The old text will exist only in your recovery file.'));
+      }
+    }
+    if (plan.remaps.length) {
+      sum.appendChild(el('p', 'compare-sub', plural(plan.remaps.length, 'id') + ' were already in use here and received new ones, so nothing was overwritten.'));
+    }
+    if (p.keptRemaps.length) {
+      sum.appendChild(el('p', 'compare-sub', plural(p.keptRemaps.length, 'id') + ' in the file collided with each other and were renumbered.'));
+    }
+    box.appendChild(sum);
+
+    var quiet = [];
+    var ordered = plan.entries.filter(function (e) { return e.requested === null; })
+      .concat(plan.entries.filter(function (e) {
+        var changes = e.action === 'add' || (e.action === 'merge' && (e.counts.added || e.counts.alternates || e.counts.replaced));
+        if (e.requested !== null && !changes) quiet.push(e);
+        return e.requested !== null && changes;
+      }));
+    ordered.forEach(function (e) { box.appendChild(mergeCard(p, plan, e)); });
+
+    if (quiet.length) {
+      var q = document.createElement('details');
+      q.className = 'import-report';
+      q.appendChild(el('summary', null, plural(quiet.length, 'book') + ' already here — nothing to do'));
+      quiet.slice(0, 200).forEach(function (e) {
+        var why = e.action === 'merge' ? 'identical' : e.action === 'skip' && e.reason === 'alreadyHere' ? 'already in “' + p.analysis.leftSum[e.target].title + '”' : 'skipped';
+        q.appendChild(el('div', 'compare-chapter', (e.title || 'Untitled') + ' — ' + why));
+      });
+      if (quiet.length > 200) q.appendChild(el('div', 'compare-sub', '…and ' + (quiet.length - 200) + ' more'));
+      box.appendChild(q);
+    }
+
+    importBody.scrollTop = scroll;
+    if (active) {
+      var again = box.querySelector('[data-key="' + active + '"]');
+      if (again) again.focus();
+    }
+  }
+
+  function mergeCard(p, plan, e) {
+    var a = p.analysis;
+    var card = el('div', 'compare-pair merge-card' + (e.requested === null ? ' merge-undecided' : ''));
+    var head = el('div', 'compare-pair-head');
+    head.appendChild(el('span', 'compare-pair-title', e.title || 'Untitled'));
+    head.appendChild(el('span', 'compare-sub', ' ' + plural(e.chapterCount, 'chapter') + ', ' + e.words.toLocaleString() + ' words in the file'));
+    card.appendChild(head);
+
+    if (e.reason && DOUBT_TEXT[e.reason]) {
+      var other = a.leftSum[e.matchedLi];
+      card.appendChild(el('div', 'compare-sub', DOUBT_TEXT[e.reason] + (other ? ' (Closest here: “' + (other.title || 'Untitled') + '”.)' : '')));
+    }
+
+    var sel = document.createElement('select');
+    sel.className = 'merge-select';
+    sel.dataset.key = 'book:' + e.ri;
+    sel.setAttribute('aria-label', 'What to do with ' + (e.title || 'this book'));
+    function opt(value, text, picked) {
+      var o = document.createElement('option');
+      o.value = value; o.textContent = text; if (picked) o.selected = true;
+      sel.appendChild(o);
+    }
+    var current = e.requested === null ? '' : e.requested === 'merge' ? 'merge:' + e.target : e.requested;
+    if (e.requested === null) opt('', 'Choose…', true);
+    function leftOption(li) {
+      var lb = a.leftSum[li];
+      if (lb) opt('merge:' + li, 'Combine into “' + (lb.title || 'Untitled') + '” here (' + plural(lb.chapterCount, 'chapter') + ')', current === 'merge:' + li);
+    }
+    if (e.matchedLi !== null) leftOption(e.matchedLi);
+    if (e.target !== null && e.target !== e.matchedLi && e.requested === 'merge') leftOption(e.target);
+    opt('add', 'Add as a separate book', current === 'add');
+    opt('skip', 'Skip this book', current === 'skip');
+    // Hundreds of options per card would be heavy; the full list loads when it is opened.
+    sel.addEventListener('focus', function () {
+      if (sel.dataset.full) return;
+      sel.dataset.full = '1';
+      var held = sel.value;
+      a.leftSum.forEach(function (lb, li) {
+        if (li !== e.matchedLi && li !== e.target) leftOption(li);
+      });
+      sel.value = held;
+    });
+    sel.addEventListener('change', function () { decideBook(p, e.ri, sel.value); });
+    card.appendChild(sel);
+
+    if (e.action === 'skip' && e.reason === 'alreadyHere') {
+      card.appendChild(el('div', 'compare-sub', 'Everything in this book is already in “' + a.leftSum[e.target].title + '”, so nothing would be added.'));
+    }
+    if (e.action === 'merge') card.appendChild(mergeChapters(p, e));
+    return card;
+  }
+
+  function mergeChapters(p, e) {
+    var a = p.analysis;
+    var box = el('div', 'compare-chapters');
+    var rows = e.rows.filter(function (r) { return r.state !== 'identical'; });
+    box.appendChild(el('div', 'compare-sub',
+      e.counts.identical + ' chapter' + (e.counts.identical === 1 ? '' : 's') + ' already here and identical' +
+      (e.counts.duplicates ? ' · ' + e.counts.duplicates + ' with text already here under another title' : '')));
+
+    rows.forEach(function (r) {
+      var key = e.ri + ':' + r.right.index;
+      var line = el('div', 'merge-row');
+      var name = r.right.title || 'Untitled chapter';
+
+      if (r.state === 'duplicate') {
+        line.appendChild(el('span', 'compare-chapter-state', 'duplicate'));
+        line.appendChild(el('span', 'compare-chapter-name', name));
+        line.appendChild(el('span', 'compare-sub', ' — same text as “' + (r.dupOf.c.title || 'Untitled') + '”, skipped'));
+        box.appendChild(line);
+        return;
+      }
+      if (r.state === 'onlyFile') {
+        var lab = el('label', 'merge-check');
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = r.choice === 'include';
+        cb.dataset.key = 'ch:' + key;
+        cb.addEventListener('change', function () { p.decisions.chapters[key] = cb.checked ? 'include' : 'skip'; refreshImport(); });
+        lab.appendChild(cb);
+        lab.appendChild(document.createTextNode(' Add “' + name + '”'));
+        line.appendChild(lab);
+        line.appendChild(el('span', 'compare-sub', ' — ' + r.right.words.toLocaleString() + ' words, only in the file' +
+          (r.elsewhere ? ' · same text as “' + (r.elsewhere.chapter || 'Untitled') + '” in “' + r.elsewhere.book + '”' : '')));
+        box.appendChild(line);
+        return;
+      }
+
+      // differs
+      line.appendChild(el('span', 'compare-chapter-state', 'differs'));
+      line.appendChild(el('span', 'compare-chapter-name', name));
+      line.appendChild(el('span', 'compare-sub', ' — here ' + r.left.words.toLocaleString() + ' words, file ' + r.right.words.toLocaleString() + ' words'));
+      var pick = document.createElement('select');
+      pick.className = 'merge-select';
+      pick.dataset.key = 'ch:' + key;
+      pick.setAttribute('aria-label', 'Which version of ' + name);
+      [['both', 'Keep both versions'], ['this', 'Keep the version here'], ['file', 'Use the file’s version (overwrites here)']].forEach(function (o) {
+        var op = document.createElement('option');
+        op.value = o[0]; op.textContent = o[1]; op.selected = r.choice === o[0];
+        pick.appendChild(op);
+      });
+      pick.addEventListener('change', function () { p.decisions.chapters[key] = pick.value; refreshImport(); });
+      line.appendChild(pick);
+
+      var cmpKey = 'cmp:' + key;
+      var tog = el('button', 'btn btn-small', p.open[cmpKey] ? 'Hide text' : 'Compare text');
+      tog.type = 'button';
+      tog.dataset.key = cmpKey;
+      tog.addEventListener('click', function () { p.open[cmpKey] = !p.open[cmpKey]; refreshImport(); });
+      line.appendChild(tog);
+      if (p.open[cmpKey]) {
+        var grid = el('div', 'merge-sidebyside');
+        grid.appendChild(previewPane('Here: ' + (r.left.title || 'Untitled'), r.left));
+        grid.appendChild(previewPane('File: ' + (r.right.title || 'Untitled'), r.right));
+        line.appendChild(grid);
+      }
+      box.appendChild(line);
+    });
+
+    var det = document.createElement('details');
+    det.className = 'merge-order';
+    var changed = e.counts.added + e.counts.alternates + e.counts.replaced;
+    det.open = p.open['ord:' + e.ri] !== undefined ? p.open['ord:' + e.ri] : (changed > 0 && e.order.length <= 40);
+    det.addEventListener('toggle', function () { p.open['ord:' + e.ri] = det.open; });
+    det.appendChild(el('summary', null, 'Merged chapter order — ' + plural(e.order.length, 'chapter') + ' (was ' + a.leftSum[e.target].chapterCount + ')'));
+    var ol = el('ol', 'merge-order-list');
+    e.order.slice(0, 300).forEach(function (o) {
+      var li = el('li', 'merge-order-' + o.tag);
+      li.appendChild(document.createTextNode((o.title || 'Untitled chapter') + ' '));
+      li.appendChild(el('span', 'merge-tag merge-tag-' + o.tag, TAG_LABEL[o.tag]));
+      ol.appendChild(li);
+    });
+    det.appendChild(ol);
+    if (e.order.length > 300) det.appendChild(el('div', 'compare-sub', '…and ' + (e.order.length - 300) + ' more'));
+    box.appendChild(det);
+    return box;
+  }
+
+  /* ---- restore panel ---- */
+
+  function renderRestore(p) {
+    var box = p.restoreBox;
+    box.innerHTML = '';
+    box.appendChild(el('h3', 'compare-group-title', 'Replace this library with the file’s'));
+    var v = p.validation;
+    if (!v.ok) {
+      box.appendChild(el('p', 'compare-warning', 'This file cannot be restored. It was checked before anything was touched, and nothing was changed:'));
+      var ul = el('ul', 'import-titles');
+      v.errors.forEach(function (m) { ul.appendChild(el('li', null, m)); });
+      box.appendChild(ul);
+      return;
+    }
+    var kept = keptBooks(p);
+    var words = kept.reduce(function (n, b) { return n + (b.lastTotalWords || 0); }, 0);
+    var hereWords = db.books.reduce(function (n, b) { return n + (b.lastTotalWords || 0); }, 0);
+    box.appendChild(el('p', null, 'The file passed validation: ' + plural(kept.length, 'book') + ', ' +
+      plural(v.chapters, 'chapter') + ', about ' + words.toLocaleString() + ' words. Book and chapter ids are kept as they are in the file.'));
+    if (needsRecovery()) {
+      box.appendChild(el('p', 'compare-warning', 'This will remove all ' + plural(db.books.length, 'book') + ' (about ' + hereWords.toLocaleString() +
+        ' words) now in this library and put the file’s books in their place. The current library will exist only in your recovery file.'));
+      box.appendChild(el('p', 'compare-sub', 'Settings such as the theme stay as they are on this device.'));
+    }
+    if (p.keptRemaps.length) {
+      box.appendChild(el('p', 'compare-sub', plural(p.keptRemaps.length, 'id') + ' in the file collided with each other and were renumbered.'));
+    }
+    var ids = kept.slice(0, 12);
+    var tl = el('ul', 'import-titles');
+    ids.forEach(function (b) { tl.appendChild(el('li', null, b.title)); });
+    box.appendChild(tl);
+    if (kept.length > 12) box.appendChild(el('div', 'compare-sub', '…and ' + (kept.length - 12) + ' more'));
+
+    if (needsRecovery()) {
+      var label = el('label', 'import-confirm');
+      label.appendChild(document.createTextNode('To confirm, type REPLACE: '));
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'import-typed';
+      input.value = p.typed;
+      input.setAttribute('autocomplete', 'off');
+      input.setAttribute('autocapitalize', 'off');
+      input.dataset.key = 'typed';
+      input.addEventListener('input', function () { p.typed = input.value; importApply.disabled = !canApplyImport(); });
+      label.appendChild(input);
+      box.appendChild(label);
+    }
+  }
+
   function openImportDialog(fileName, books, parsed) {
+    var rawList = parsed ? rawListFromJSON(parsed) : null;
     var p = pendingImport = {
       fileName: fileName,
+      label: fileName.replace(/\.[^.]+$/, '') || 'the file',
       books: books,
+      rawList: rawList,
       mode: 'copies',
       picked: books.map(function () { return false; }), // every box starts unchecked
-      recovery: { state: 'none' }
+      recovery: { state: 'none' },
+      decisions: { books: {}, chapters: {} },
+      open: {}, typed: '',
+      stamp: libraryStamp(),
+      analysis: null, plan: null, validation: null, kept: null, keptRemaps: []
     };
     importBody.innerHTML = '';
     setImportStatus('');
@@ -2048,46 +2438,54 @@
     $('#import-title').textContent = 'Import from ' + fileName;
 
     importBody.appendChild(el('p', 'compare-note',
-      books.length + ' book' + (books.length === 1 ? '' : 's') + ' found. Nothing is written until you confirm below.'));
+      plural(books.length, 'book') + ' found. Nothing is written until you confirm below.'));
 
-    // Comparison is informational: a failure there must not block an import.
-    if (parsed && db.books.length) {
+    // The analysis feeds both the comparison shown here and the merge. A failure
+    // there must not block a plain import.
+    if (rawList && db.books.length) {
       try {
-        var other = Array.isArray(parsed) ? { books: parsed } : (Array.isArray(parsed.books) ? parsed : { books: [parsed] });
-        var report = RebelCompare.compareLibraries(db, other, { leftName: 'This device', rightName: fileName });
+        p.analysis = RebelMerge.analyze(db, { books: keptBooks(p) }, { leftName: 'This device', rightName: fileName });
         var details = document.createElement('details');
         details.className = 'import-report';
         details.open = true;
         details.appendChild(el('summary', null, 'How this file relates to your library'));
         var holder = el('div', 'import-report-body');
-        renderCompareReport(report, holder);
+        renderCompareReport(p.analysis.report, holder);
         details.appendChild(holder);
         importBody.appendChild(details);
       } catch (e) {
-        importBody.appendChild(el('p', 'compare-sub', 'The comparison could not be produced (' + e.message + '). The import itself is unaffected.'));
+        p.analysis = null;
+        importBody.appendChild(el('p', 'compare-sub', 'The comparison could not be produced (' + e.message + '). Merging is unavailable; a plain import is unaffected.'));
       }
     }
+    if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.books)) p.validation = RebelMerge.validateBackup(parsed);
 
-    if (books.length > 1) {
-      var modes = el('div', 'import-section');
-      modes.appendChild(el('h3', 'compare-group-title', 'How to import'));
-      [['copies', 'Import as copies', 'Add every book in the file.'],
-       ['selected', 'Import selected books', 'Choose which books to add.']].forEach(function (m) {
+    var modes = [['copies', 'Import as copies', books.length > 1 ? 'Add every book in the file as a new copy.' : 'Add it as a new book.']];
+    if (books.length > 1) modes.push(['selected', 'Import selected books', 'Choose which books to add as new copies.']);
+    if (p.analysis) modes.push(['merge', 'Merge into this library', 'Combine matching books chapter by chapter, keeping every version you choose to keep.']);
+    if (p.validation) modes.push(['restore', 'Restore entire library', 'Replace this library with the file’s. Needs a recovery file and a typed confirmation.']);
+
+    if (modes.length > 1) {
+      var modeBox = el('div', 'import-section');
+      modeBox.appendChild(el('h3', 'compare-group-title', 'How to import'));
+      modes.forEach(function (m) {
         var label = el('label', 'import-mode');
         var radio = document.createElement('input');
         radio.type = 'radio';
         radio.name = 'import-mode';
         radio.value = m[0];
         radio.checked = m[0] === p.mode;
-        radio.addEventListener('change', function () { p.mode = m[0]; refreshImport(); });
+        radio.addEventListener('change', function () { p.mode = m[0]; setImportStatus(''); refreshImport(); });
         label.appendChild(radio);
         label.appendChild(el('strong', null, ' ' + m[1]));
         label.appendChild(el('span', 'compare-sub', ' — ' + m[2]));
-        modes.appendChild(label);
+        modeBox.appendChild(label);
       });
-      importBody.appendChild(modes);
+      importBody.appendChild(modeBox);
+    }
 
-      p.listBox = el('div', 'import-section');
+    p.listBox = el('div', 'import-section');
+    if (books.length > 1) {
       var tools = el('div', 'import-recovery-row');
       [['Select all', true], ['Clear', false]].forEach(function (t) {
         var b = el('button', 'btn btn-small', t[0]);
@@ -2107,21 +2505,26 @@
         cb.addEventListener('change', function () { p.picked[i] = cb.checked; refreshImport(); });
         label.appendChild(cb);
         label.appendChild(el('span', null, ' ' + b.title));
-        label.appendChild(el('span', 'compare-sub', ' — ' + b.chapters.length + ' chapter' + (b.chapters.length === 1 ? '' : 's') +
+        label.appendChild(el('span', 'compare-sub', ' — ' + plural(b.chapters.length, 'chapter') +
           ', ' + bookTotalWords(b).toLocaleString() + ' words'));
         p.listBox.appendChild(label);
       });
-      importBody.appendChild(p.listBox);
-    } else {
-      p.listBox = el('div'); // single book: nothing to choose
-      p.listBox.hidden = true;
     }
+    importBody.appendChild(p.listBox);
+
+    p.mergeBox = el('div', 'import-section');
+    importBody.appendChild(p.mergeBox);
+    p.restoreBox = el('div', 'import-section');
+    importBody.appendChild(p.restoreBox);
 
     var prev = el('div', 'import-section');
     prev.appendChild(el('h3', 'compare-group-title', 'What will happen'));
     p.preview = el('div');
     prev.appendChild(p.preview);
     importBody.appendChild(prev);
+
+    p.sizeBox = el('div');
+    importBody.appendChild(p.sizeBox);
 
     p.recoveryBox = el('div', 'import-section');
     importBody.appendChild(p.recoveryBox);
@@ -2137,22 +2540,24 @@
     pendingImport = null;
   }
 
-  /* Append books so that storage and memory change together or not at all.
-     The candidate library is written first; memory is updated only after the
-     transaction's oncomplete has fired. Queued behind earlier saves so it
-     never overlaps one, and unlike persist() it reports failure to the caller
-     instead of swallowing it. */
-  function commitNewBooks(newBooks) {
+  /* Replace the book list so that storage and memory change together or not
+     at all. build() receives the current books and returns the next list. The
+     candidate library is written first; memory is updated only after the
+     transaction's oncomplete. Queued behind earlier saves so it never overlaps
+     one, and unlike persist() it reports failure to the caller instead of
+     swallowing it. */
+  function commitBooks(build) {
     var result = writeChain.then(function () {
       var next = {};
       Object.keys(db).forEach(function (k) { next[k] = db[k]; });
-      next.books = db.books.concat(newBooks);
+      next.books = build(db.books);
       var write = idb ? idbPut('db', next) : new Promise(function (resolve) {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
         resolve();
       });
       return write.then(function () {
-        newBooks.forEach(function (b) { db.books.push(b); });
+        db.books.length = 0;
+        next.books.forEach(function (b) { db.books.push(b); });
       });
     });
     writeChain = result.catch(function () { /* the caller handles it; keep the queue alive */ });
@@ -2161,21 +2566,35 @@
 
   function applyImport() {
     var p = pendingImport;
-    if (!p || importBusy) return;
-    var chosen = chosenImportBooks();
-    if (!chosen.length) return;
+    if (!p || importBusy || !canApplyImport()) return;
 
     if (needsRecovery()) {
-      if (p.recovery.state !== 'confirmed') {
-        setImportStatus('Save and confirm the recovery file first.', true);
-        return;
-      }
       if (libraryStamp() !== p.recovery.stamp) {
         p.recovery = { state: 'none' };
         setImportStatus('Your library changed after the recovery file was made, so that file no longer matches. Download a fresh one.', true);
         refreshImport();
         return;
       }
+    }
+    if ((p.mode === 'merge' || p.mode === 'restore') && libraryStamp() !== p.stamp) {
+      setImportStatus('Your library changed while this window was open. Close it and open the file again, so the preview matches what is here now.', true);
+      return;
+    }
+
+    var build, done;
+    if (p.mode === 'merge') {
+      var plan = p.plan, t = plan.totals;
+      build = function () { return plan.result.books; };
+      done = 'Merged: ' + plural(t.booksMerged, 'book') + ' combined, ' + plural(t.booksAdded, 'book') + ' added, ' +
+        plural(t.chaptersAdded, 'chapter') + ' added, ' + plural(t.alternatesKept, 'other version') + ' kept.';
+    } else if (p.mode === 'restore') {
+      var restored = keptBooks(p);
+      build = function () { return restored.slice(); };
+      done = 'Restored ' + plural(restored.length, 'book') + '.';
+    } else {
+      var chosen = chosenImportBooks();
+      build = function (current) { return current.concat(chosen); };
+      done = 'Imported ' + plural(chosen.length, 'book') + '.';
     }
 
     flushSave();
@@ -2184,18 +2603,18 @@
     importCancel.disabled = true;
     setImportStatus('Saving…');
 
-    commitNewBooks(chosen).then(function () {
+    commitBooks(build).then(function () {
       importBusy = false;
       closeImportDialog();
       renderLibrary();
-      alert('Imported ' + chosen.length + ' book' + (chosen.length === 1 ? '' : 's') + '.');
+      alert(done);
     }, function (err) {
       importBusy = false;
       importCancel.disabled = false;
       var rec = p.recovery.state === 'confirmed' ? ' The recovery file you saved, ' + p.recovery.filename +
         ', is a complete copy of the library from before this attempt.' : '';
-      setImportStatus('The import could not be saved (' + (err && err.name ? err.name : 'storage error') + '). ' +
-        'Nothing was changed: your library is exactly as it was and none of these books were added.' + rec, true);
+      setImportStatus('This could not be saved (' + describeWriteError(err) + '). ' +
+        'Nothing was changed: your library is exactly as it was.' + rec, true);
       importApply.disabled = !canApplyImport();
     });
   }

@@ -120,11 +120,12 @@
     };
   }
 
-  function bookSummary(book) {
+  function bookSummary(book, index) {
     var chapters = (Array.isArray(book.chapters) ? book.chapters : []).map(chapterSummary);
     var words = chapters.reduce(function (n, c) { return n + c.words; }, 0);
     return {
       id: book.id,
+      index: index,   // position in its library; lets a merge map a summary back to the book
       title: typeof book.title === 'string' ? book.title : '',
       normalizedTitle: normalizeTitle(book.title),
       author: typeof book.author === 'string' ? book.author : '',
@@ -417,6 +418,7 @@
     compareLibraries: compareLibraries,
     bookSummary: bookSummary,
     chapterSummary: chapterSummary,
+    compareChapters: compareChapters,
     extractSources: extractSources,
     normalizeTitle: normalizeTitle,
     fingerprint: fingerprint,

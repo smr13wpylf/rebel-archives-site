@@ -6,6 +6,87 @@ writes the next line of code.
 
 ---
 
+## D-016 · Imported chapter HTML is data, never live markup — 2026-12-01
+
+**Decision.** Anything that reads chapter HTML from an imported file does so in
+an inert `DOMParser` document, and preview text is inserted with `textContent`.
+`countWordsInHTML()` was changed accordingly.
+
+**Why.** Found by a test, not by inspection: `countWordsInHTML()` assigned
+chapter HTML to a live element's `innerHTML`, and `<img onerror=…>` runs even
+on an element that is never attached to the page. Merely *opening* the import
+dialog on a crafted file executed its script, which defeats D-012. Word counts
+were verified identical before and after.
+
+**Known gap, not fixed here.** The editor still sets `editor.innerHTML` from
+stored chapter content, so opening a chapter that came from a crafted file
+runs it. In an app with no server this means script in the app's origin that can
+read the whole library and reach the network. Closing it (sanitising on load, or
+a Content-Security-Policy) changes how every chapter is rendered and needs its
+own milestone. See [STATUS.md](STATUS.md).
+
+---
+
+## D-015 · What a merge merges by default, and how it stays repeatable — 2026-12-01
+
+**Decision.** Implemented in `js/merge.js` (pure, runs in Node).
+
+- **Destination.** A merge always writes into the library you are in; the file
+  is never modified. To make the other library the destination, run the merge on
+  that device. No library is the master.
+- **Automatic only on strong evidence:** the same book id, shared chapter ids,
+  or identical chapter text under the same title. A title alone, text alone, or
+  an id shared by otherwise unrelated books each need an explicit choice before
+  Apply enables (extends D-007; found when a book that merely reused one chapter
+  would have been merged into an unrelated one).
+- **Chapters.** Same-text chapters are skipped wherever they sit. A file-only
+  chapter is added (untick to leave it out). A differing chapter defaults to
+  **keep both**: the file's version is inserted after its counterpart as a new
+  chapter titled "… (version from <file name>)". "Use the file's version"
+  overwrites the destination chapter, keeps its id, and is warned about as
+  recoverable only from the recovery file.
+- **Order.** The destination's order is never rearranged. An inserted chapter
+  goes after the destination chapter that precedes it in the file; ones before
+  the first shared chapter go ahead of it; books with nothing shared append in
+  file order. The result is previewed per book.
+- **Repeatable.** Books added from a file keep the file's ids, and a file chapter
+  whose text already exists in the target book is never added again. So merging
+  the same file with the same choices changes nothing and leaves unchanged books
+  as the same objects. Checked on 3,000 random library pairs.
+- **Nothing silently lost.** Every chapter text from both sides survives a
+  default merge, ids stay unique, and colliding ids are renumbered and listed.
+
+**Limits.** Book-level fields (title, author, cover, goals) stay as on the
+destination; only the chapter list and `updatedAt` change. An empty chapter is
+never treated as a duplicate of another empty one.
+
+---
+
+## D-014 · The library cannot be saved above ~127 MiB in Chromium — 2026-12-01
+
+**Evidence (simulated: headless Chromium on Linux).** IndexedDB refuses a value
+larger than 133,169,152 bytes. A synthetic 121 MB library saved; 144 MB aborted
+with "The serialized keys and/or value are too large". The library is one
+record, so the whole library has that ceiling. The owner's 91 MB library is
+about 30% below it; **91 MB + 65 MB (156 MB) cannot be stored at all.** Ordinary
+autosave hits the same wall as a library grows past it. Safari's behaviour is
+untested.
+
+**What the app does now.** It warns before the recovery step when a result
+would exceed the limit, fails safely if the write is refused (nothing changes,
+and the message says why), and a test (`scale.browser.js`, scenario B) records
+the outcome.
+
+**Decision needed, deliberately not taken.** This is the evidence D-003 asked
+for, in a different form than an iPad test. Options: (a) per-book storage
+records (a migration of irreplaceable data: needs approval and a recovery
+backup); (b) exact image deduplication, which may bring real libraries well
+under the ceiling without changing the layout; (c) accept the ceiling and
+merge in smaller pieces. Until chosen, a library near the ceiling should be
+treated as at risk.
+
+---
+
 ## D-013 · A download request is not a saved file; a failed import changes nothing — 2026-12-01
 
 **Decision.** Two rules for every mode that writes to the library, built in
