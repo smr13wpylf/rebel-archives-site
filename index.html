@@ -4,9 +4,11 @@
 <meta charset="UTF-8">
 <!-- Second line of defence against script hidden in imported chapter HTML (see D-016).
      No inline script or inline event handler may run, nothing may be framed or
-     embedded, and the page may only talk to its own origin. Images stay open
-     because older chapters may reference remote pictures. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+     embedded, and the page may only talk to its own origin. Images may only be
+     embedded (data:) or in-page (blob:): a remote picture in
+     imported content is not fetched (D-018), so opening a chapter never tells
+     a stranger's server that you did. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Rebel Archives — Writing Studio</title>
 <meta name="description" content="A personal, distraction-free book writing studio. Your manuscripts live in your browser.">
@@ -22,7 +24,8 @@
 <div id="view-library" class="view" hidden>
   <header class="library-header">
     <div class="library-header-inner">
-      <h1 class="brand"><span class="brand-mark">✒️</span> Rebel Archives <span class="brand-sub">Writing Studio</span></h1>
+      <h1 class="brand"><span class="brand-mark">✒️</span> Rebel Archives <span class="brand-sub">Writing Studio</span>
+        <span id="storage-badge" class="storage-badge" title="This library is stored as separate records in the experimental new storage" hidden>new storage · experimental</span></h1>
       <div class="library-actions">
         <input id="library-search" class="library-search" type="search" autocomplete="off"
                placeholder="Search books…" aria-label="Search books by title or author">
@@ -34,6 +37,7 @@
     </div>
   </header>
   <main class="library-main">
+    <div id="storage-notice" class="storage-notice" role="status" hidden></div>
     <p class="library-tagline">Your manuscripts, stored privately in this browser.</p>
     <div id="book-grid" class="book-grid"></div>
   </main>
@@ -215,6 +219,8 @@
 
 <script src="js/compare.js"></script>
 <script src="js/merge.js"></script>
+<script src="js/store.js"></script>
+<script src="js/storage-v2.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

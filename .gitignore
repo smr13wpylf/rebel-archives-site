@@ -36,3 +36,6 @@ desktop.ini
 *.pem
 *.key
 secrets*.json
+
+# generated device-test samples (synthetic, but large)
+tests/device/out/

@@ -1021,3 +1021,12 @@ body.focus-mode .page {
 .merge-tag-new, .merge-tag-alternate, .merge-tag-replaced { border-color: var(--accent); color: var(--accent); }
 .import-typed { margin-left: 6px; padding: 5px 8px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
 @media (max-width: 640px) { .merge-sidebyside { grid-template-columns: 1fr; } }
+
+/* ---------- Storage status ---------- */
+.storage-badge { margin-left: 8px; padding: 2px 8px; font-size: 11px; font-weight: 600; letter-spacing: .02em;
+  color: var(--accent); border: 1px solid var(--accent); border-radius: 10px; vertical-align: middle; white-space: nowrap; }
+.storage-badge[hidden] { display: none; }
+.storage-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 12px; font-size: 13px;
+  border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--paper); }
+.storage-notice[hidden] { display: none; }
+.storage-notice span { flex: 1 1 260px; }

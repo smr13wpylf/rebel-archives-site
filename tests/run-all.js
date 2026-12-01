@@ -10,14 +10,18 @@ const suites = [
   ['node', 'compare.test.js'],
   ['node', 'merge.test.js'],
   ['node', 'store.test.js'],
+  ['node', 'device/serve.test.js'],
   ['browser', 'browser/smoke.browser.js'],
   ['browser', 'browser/import.browser.js'],
   ['browser', 'browser/merge.browser.js'],
   ['browser', 'browser/restore.browser.js'],
   ['browser', 'browser/security.browser.js'],
-  ['browser', 'browser/storage-legacy.browser.js']
+  ['browser', 'browser/storage-legacy.browser.js'],
+  ['browser', 'browser/storage-v2.browser.js'],
+  ['browser', 'browser/privacy.browser.js'],
+  ['browser', 'browser/device-check.browser.js']
 ];
-if (scale) suites.push(['node', 'merge.scale.test.js'], ['browser', 'browser/scale.browser.js']);
+if (scale) suites.push(['node', 'merge.scale.test.js'], ['browser', 'browser/scale.browser.js'], ['browser', 'browser/storage-v2-scale.browser.js']);
 
 let playwright = true;
 try { require.resolve('playwright'); } catch (e) { playwright = false; }

@@ -35,13 +35,13 @@ async function start(options) {
   page.on('pageerror', e => t.errors.push(String(e)));
   page.on('dialog', d => { t.dialogs.push(d.message()); d.accept(); });
 
-  t.readDB = () => page.evaluate(() => new Promise((res, rej) => {
+  t.readDB = () => t.page.evaluate(() => new Promise((res, rej) => {
     const r = indexedDB.open('rebelArchives', 1);
     r.onsuccess = () => { const g = r.result.transaction('state').objectStore('state').get('db'); g.onsuccess = () => { res(JSON.stringify(g.result)); r.result.close(); }; };
     r.onerror = () => rej(r.error);
   }));
   t.readBooks = async () => JSON.parse(await t.readDB()).books;
-  t.seed = lib => page.evaluate(l => new Promise((res, rej) => {
+  t.seed = lib => t.page.evaluate(l => new Promise((res, rej) => {
     const r = indexedDB.open('rebelArchives', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('state');
     r.onsuccess = () => { const tx = r.result.transaction('state', 'readwrite'); tx.objectStore('state').put(l, 'db'); tx.oncomplete = () => { r.result.close(); res(); }; };
@@ -49,32 +49,64 @@ async function start(options) {
   }), lib);
   t.load = async () => { await page.goto(APP_URL); await page.waitForSelector('.book-card'); };
   t.open = async lib => { await page.goto(APP_URL); await t.seed(lib); await t.load(); };
-  t.cards = () => page.locator('.book-card:not(.book-card-new)').count();
-  t.modalOpen = () => page.locator('#import-modal').evaluate(e => !e.hidden);
+  t.cards = () => t.page.locator('.book-card:not(.book-card-new)').count();
+  t.modalOpen = () => t.page.locator('#import-modal').evaluate(e => !e.hidden);
   // Choose a file, then wait until the app has answered: the dialog opened, or an alert was shown.
   t.choose = async (name, content) => {
     const f = path.join(t.dir, name); fs.writeFileSync(f, content);
     const seen = t.dialogs.length;
-    await page.setInputFiles('#import-file', f);
+    await t.page.setInputFiles('#import-file', f);
     for (let i = 0; i < 2400; i++) {            // up to two minutes for very large files
       if (t.dialogs.length > seen || await t.modalOpen()) return;
-      await page.waitForTimeout(50);
+      await t.page.waitForTimeout(50);
     }
   };
-  t.mode = value => page.check('input[name=import-mode][value=' + value + ']');
+  t.mode = value => t.page.check('input[name=import-mode][value=' + value + ']');
   t.recover = async () => {
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=Download recovery file')]);
-    await page.check('.import-confirm input[type=checkbox]');
+    const [dl] = await Promise.all([t.page.waitForEvent('download'), t.page.click('text=Download recovery file')]);
+    await t.page.check('.import-confirm input[type=checkbox]');
     return JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
   };
   t.applyAndWait = async () => {
-    await page.click('#import-apply');
-    await page.waitForFunction(() => document.querySelector('#import-modal').hidden, null, { timeout: 300000 });
+    await t.page.click('#import-apply');
+    await t.page.waitForFunction(() => document.querySelector('#import-modal').hidden, null, { timeout: 300000 });
   };
   /* Make the next IndexedDB write abort after put(), as a quota failure would:
      the transaction never fires oncomplete. */
-  t.breakWrites = () => page.evaluate(() => { window.__put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function () { const r = window.__put.apply(this, arguments); this.transaction.abort(); return r; }; });
-  t.fixWrites = () => page.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
+  // afterPuts: let that many puts through (in any transaction) before aborting the one that issues the next.
+  t.breakWrites = (afterPuts) => t.page.evaluate(n => { window.__put = IDBObjectStore.prototype.put; let seen = 0; IDBObjectStore.prototype.put = function () { const r = window.__put.apply(this, arguments); if (seen++ >= (n || 0)) this.transaction.abort(); return r; }; }, afterPuts);
+  t.fixWrites = () => t.page.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
+  // ---- the separate-record storage (experimental) ----
+  t.V2_URL = APP_URL + '?storage=v2';
+  t.dbNames = () => t.page.evaluate(async () => (await indexedDB.databases()).map(d => d.name).sort());
+  t.seedV2 = lib => t.page.evaluate(l => { const b = RebelStorageV2.create(); return b.load().then(() => b.save(l)).then(r => { b.close(); return r; }); }, lib);
+  // The stored library as the app would load it, plus the control record.
+  t.readV2 = () => t.page.evaluate(() => new Promise((res, rej) => {
+    const r = indexedDB.open('rebelArchives2');
+    r.onsuccess = () => {
+      const c = r.result, tx = c.transaction(['meta', 'books', 'chapters'], 'readonly'), out = {};
+      tx.objectStore('meta').get('library').onsuccess = e => { out.meta = e.target.result; };
+      tx.objectStore('meta').get('control').onsuccess = e => { out.control = e.target.result; };
+      tx.objectStore('books').getAll().onsuccess = e => { out.books = e.target.result; };
+      tx.objectStore('books').getAllKeys().onsuccess = e => { out.bookKeys = e.target.result; };
+      tx.objectStore('chapters').getAll().onsuccess = e => { out.chapters = e.target.result; };
+      tx.objectStore('chapters').getAllKeys().onsuccess = e => { out.chapterKeys = e.target.result; };
+      tx.oncomplete = () => {
+        c.close();
+        const records = { meta: out.meta, books: out.bookKeys.map((k, i) => ({ key: k, value: out.books[i] })), chapters: out.chapterKeys.map((k, i) => ({ key: k, value: out.chapters[i] })) };
+        res({ json: out.meta ? JSON.stringify(RebelStore.join(records), null, 2) : null, control: out.control, records: out.chapterKeys.length + out.bookKeys.length + 1 });
+      };
+      tx.onerror = () => rej(tx.error);
+    };
+    r.onerror = () => rej(r.error);
+  }));
+  // Record every put (store, key, size) so a test can say exactly what a save wrote.
+  t.recordPuts = () => t.page.evaluate(() => {
+    window.__puts = []; const orig = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (v, k) { window.__puts.push({ store: this.name, key: Array.isArray(k) ? k.join('/') : k, size: v && typeof v === 'object' ? Object.keys(v).reduce((n, f) => n + (typeof v[f] === 'string' ? v[f].length : 0), 0) : 0 }); return orig.apply(this, arguments); };
+  });
+  t.takePuts = () => t.page.evaluate(() => { const p = window.__puts; window.__puts = []; return p; });
+  t.backupText = async () => { const [d] = await Promise.all([t.page.waitForEvent('download'), t.page.click('#btn-backup')]); return fs.readFileSync(await d.path(), 'utf8'); };
   t.close = () => t.browser.close();
   return t;
 }
@@ -82,18 +114,27 @@ async function start(options) {
 module.exports = { start, ok, section, finish, REPO, APP_URL };
 
 /* Size and shape of the stored library without shipping it to the test driver. */
-module.exports.stats = page => page.evaluate(() => new Promise((res, rej) => {
-  const r = indexedDB.open('rebelArchives', 1);
+module.exports.stats = (page, dbName) => page.evaluate(name => new Promise((res, rej) => {
+  const r = indexedDB.open(name || 'rebelArchives');
   r.onsuccess = () => {
-    const g = r.result.transaction('state').objectStore('state').get('db');
-    g.onsuccess = () => {
-      const db = g.result; let chapters = 0, chars = 0, sig = 0;
-      db.books.forEach(b => { sig = (sig * 31 + b.id.length + b.chapters.length) % 1000003; b.chapters.forEach(c => { chapters++; chars += c.content.length; sig = (sig * 31 + c.content.length) % 1000003; }); });
-      r.result.close(); res({ books: db.books.length, chapters, chars, sig });
-    };
+    const c = r.result;
+    const summarise = books => { let chapters = 0, chars = 0, sig = 0; books.forEach(b => { sig = (sig * 31 + b.id.length + b.chapters.length) % 1000003; b.chapters.forEach(x => { chapters++; chars += x.content.length; sig = (sig * 31 + x.content.length) % 1000003; }); }); return { books: books.length, chapters, chars, sig }; };
+    if (name === 'rebelArchives2') {
+      // count and size without joining: books list their chapter ids, chapters hold the text
+      const tx = c.transaction(['meta', 'books', 'chapters'], 'readonly'); const out = {};
+      tx.objectStore('meta').get('library').onsuccess = e => { out.meta = e.target.result; };
+      tx.objectStore('books').getAll().onsuccess = e => { out.books = e.target.result; };
+      let chapters = 0, chars = 0;
+      tx.objectStore('chapters').openCursor().onsuccess = e => { const cur = e.target.result; if (cur) { chapters++; chars += cur.value.content.length; cur.continue(); } };
+      tx.oncomplete = () => { c.close(); res({ books: out.meta ? out.meta.books.length : 0, chapters, chars, sig: 0 }); };
+      tx.onerror = () => rej(tx.error);
+      return;
+    }
+    const g = c.transaction('state').objectStore('state').get('db');
+    g.onsuccess = () => { c.close(); res(summarise(g.result.books)); };
   };
   r.onerror = () => rej(r.error);
-}));
+}), dbName);
 // performance.memory is bucketed too coarsely to be useful; ask the DevTools protocol.
 module.exports.heapMB = async page => {
   const cdp = await page.context().newCDPSession(page);

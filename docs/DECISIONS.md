@@ -6,6 +6,81 @@ writes the next line of code.
 
 ---
 
+## D-018 · Remote images in imported content are not fetched — 2026-12-01
+
+**Decision.** The page's Content-Security-Policy allows images only from
+`data:` (embedded) and `blob:` (in-page): `img-src data: blob:`. A chapter that
+points at a picture on someone else's server shows a broken picture instead of
+contacting that server.
+
+**Why.** Loading a remote image tells its owner your IP address, roughly when,
+and that you opened that chapter. For content that arrived in a file from
+somewhere else, that is a privacy leak with no benefit: the app's own pictures
+(photos you insert, covers) are all embedded. It is a separate concern from
+D-016 (script), found while testing it.
+
+**What it preserves.** Embedded pictures render. The original address stays in
+the stored text, so nothing is lost and a block can be lifted later; editing and
+saving does not strip it (tested). Nothing can be rewritten silently, because
+nothing is rewritten.
+
+**Details found by testing.** `'self'` is deliberately absent: on a `file://` page
+a protocol-relative address (`//host/x.png`) resolves to `file://host/x.png`, a
+network share on Windows, and the app loads no images from its own origin anyway.
+A blocked `srcset` candidate also suppresses its `src`. Chromium reports a blocked
+request to DevTools as attempted-then-failed; what is asserted is that none
+*reached* the network.
+
+**Not covered.** An HTML *export* has no policy of its own, so opening one
+fetches any remote pictures in it. Remote pictures in older chapters will show as
+broken until a deliberate "load remote images" choice is built (not built).
+
+---
+
+## D-017 · Storage S0 and S1 approved; S2 and S4 gated — 2026-12-01
+
+**Decisions (the owner's).** (1) S0 and S1 approved. (2) The separate
+`rebelArchives2` database is approved over a version bump. (3) S4 image
+deduplication is retained as a future milestone that needs separate approval.
+(4) S2, migrating existing libraries, must wait for explicit approval *and* a
+successful real-device test.
+
+**What S0 and S1 are.** S0: `js/store.js` (record layout, pure) and a storage
+seam in the app with identical writes. S1: `js/storage-v2.js`, a second backend
+in its own database, **off by default**, for a library that *starts* there.
+
+**Rules built in so the two storages cannot silently diverge.**
+- Off unless asked for, with `?storage=v2`.
+- Refused in any browser that already holds a library (or cannot say), and the
+  request is forgotten. Nothing is ever copied or moved.
+- Once a library lives in the new storage the app keeps using it, whatever the
+  setting: falling back would show an empty library and let a second one begin.
+- If a library appears in the original storage later (a stale build in another
+  tab), the app says so and offers it as a portable backup for Compare/Import. It
+  never merges or writes either.
+- The original database is never created, opened for writing, altered or deleted
+  by the new backend, and with the new storage on it is only *read*, and only if
+  it already exists (tested: it is not even created).
+
+**Safety properties, each tested.** A save is one transaction and reports success
+only on `oncomplete`. Two tabs, or a stale copy, cannot overwrite each other:
+every save checks a write generation inside its own transaction. A newer storage
+format is refused, not misread. Killing a tab mid-save leaves the library exactly
+as before or fully saved, never half (15–120 ms into a 150 MB save: as before;
+1.5 s: complete).
+
+**What cannot be undone — read this.** There is no way back from the new storage
+to the original one in the app. For a library below the original storage's
+single-record limit it would be possible to build one; **for a library above it
+(~127 MiB in Chromium) reverting is impossible by definition**, because the
+original storage cannot hold it. The portable `version: 1` JSON backup remains
+the escape hatch at any size, which is why its format is unchanged and tested
+byte for byte. An older build opened in the same browser sees *no books* (it knows
+nothing of the new database) and never touches it. So the new storage is for
+test profiles and fresh libraries until S2 is separately approved.
+
+---
+
 ## D-016 · Imported chapter HTML is data, never live markup — 2026-12-01
 
 **Decision.** Two independent layers, so that no single mistake lets a crafted
@@ -40,9 +115,7 @@ and script runs in none (layer 2 held alone). With both removed, the page is
 hijacked. Both were demonstrated, not assumed.
 
 **Known limits, stated plainly.**
-- Remote images are still allowed (older chapters may reference them), so a
-  hostile file can make a request for a picture when its chapter is opened. That
-  reveals an IP address and that the chapter was opened, not library contents.
+- Remote images are blocked by the policy as a separate privacy measure (D-018).
 - `style` attributes are kept, so a hostile chapter could restyle its own text.
 - Hostile chapters are *stored* as imported; they are cleaned when rendered. A
   chapter is only rewritten if it is edited, or replaced across the book.

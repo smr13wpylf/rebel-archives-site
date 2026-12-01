@@ -1,6 +1,6 @@
 # Storage migration proposal
 
-**Status: S0 and S1 APPROVED; S4 approved as a future milestone needing its own approval; S2 (migrating existing libraries) must wait for explicit approval and a successful real-device test.** The separate-database approach is approved. See [STATUS.md](STATUS.md) for what is built.
+**Status: S0 and S1 APPROVED; S4 approved as a future milestone needing its own approval; S2 (migrating existing libraries) must wait for explicit approval and a successful real-device test.** The separate-database approach is approved. **Built so far: S0 and S1** (D-017). See [STATUS.md](STATUS.md).
 Raised by [D-014](DECISIONS.md): the library is one IndexedDB value, and Chromium
 refuses a value over 133,169,152 bytes (~127 MiB). A 91 MB library plus a 65 MB
 file cannot be saved. This document proposes how to remove that ceiling without
@@ -121,8 +121,8 @@ tests. Only S2 touches existing users' data.
 
 | Phase | What | Touches existing data? | Gate |
 | --- | --- | --- | --- |
-| **S0** | Add the storage seam; make `persist()` diff-based; add pure `split` / `join` / `diff` with tests. **Still writes the single record.** | No | tests only; no behaviour change |
-| **S1** | The `rebelArchives2` backend, **for new libraries only**, behind a flag. No migration. A differential test runs the same operations on both backends and requires identical libraries. | No | flag off by default |
+| **S0 — done** | Add the storage seam; make `persist()` diff-based; add pure `split` / `join` / `diff` with tests. **Still writes the single record.** | No | tests only; no behaviour change |
+| **S1 — done, off by default** | The `rebelArchives2` backend, **for new libraries only**, behind a flag. No migration. A differential test runs the same operations on both backends and requires identical libraries. | No | flag off by default |
 | **S2** | Migrate an existing library: copy, verify, switch (§5). | **Yes** | owner approval, recovery file, **real-device test on iPad** |
 | **S3** | Lazy chapter loading; fingerprints at rest for compare and merge. | No (reads v2) | memory budget on device |
 | **S4** | Images as deduplicated Blobs; export rehydrates data URLs. | Yes (content shape) | separate approval; see risks |
@@ -172,7 +172,7 @@ needed to remove the ceiling and should be decided separately.
 | Verification mismatch | Same. The mismatch is reported with the first differing record. |
 | A bug found after the switch | Ship a build that reads v2 and, on request, **writes the legacy record back** (possible while the library fits the ceiling), or the person restores from the recovery file / any later `Backup all`. |
 | An *older build* is opened after the switch (stale cache, rollback) | It opens `rebelArchives` v1 untouched and shows the pre-migration library. It never sees v2, so it cannot corrupt it. Edits made there are caught by §5.7. This is the reason for a separate database name. |
-| Library now above 127 MiB | Rollback to the single record is no longer possible by definition. Backup (JSON) remains the portable escape hatch, which is why its format must not change. |
+| Library now above 127 MiB | **Rollback to the single record is impossible by definition: the original storage cannot hold it.** Backup (JSON) is the only way back, which is why its format must not change and is tested byte for byte. The same is true of any library that has been in the new storage long enough to outgrow the old one, so the new storage should be treated as one-way for real libraries. |
 | Remove the legacy copy (S5) | Only on request, behind a fresh recovery file; never automatic. |
 
 Rolling back *code* is safe at every phase; rolling back *data* is safe until S5.

@@ -1,0 +1,74 @@
+# Device testing (laptop and iPad)
+
+Synthetic data only, on an **isolated address**: browser storage belongs to an
+origin (scheme + host + port), so a test server at `http://<laptop-ip>:8080`
+cannot see or touch your real library or the live site. Do not paste, import or
+restore anything of yours into it.
+
+Nothing here migrates or changes an existing library. The new storage is off
+unless you ask for it with `?storage=v2`, and refuses to start in a browser that
+already holds a library.
+
+## Set up (once, on the laptop)
+
+```bash
+node tests/device/make-sample.js        # writes ~91 MB and ~65 MB synthetic files (git-ignored)
+node tests/device/serve.js              # prints the addresses to open
+```
+
+It serves only the app, the check page and those samples. Over plain HTTP the
+service worker is off and the page is not a "secure context": expected, and
+IndexedDB (the thing under test) works. Keep the iPad and laptop on the same
+Wi-Fi. Use **Safari**, and a **Private** tab is *not* suitable (storage is
+throwaway there).
+
+## A. The automatic check (5 minutes, laptop first, then iPad)
+
+Open `http://<ip>:8080/tests/device/device-check.html`. Keep the screen awake.
+
+1. Run at **25 MB**, then **50**, **91**, **156**. Stop going up if a run crashes or Safari reloads the page; that *is* the result.
+2. For each size, copy the results box and note the size where anything went wrong.
+3. Tap **Delete this page’s test data** when done.
+
+What to look for, and why it matters:
+
+| Row | Expect | If not |
+| --- | --- | --- |
+| `One single record of … MB` | Chromium refuses ~133 MB | The size Safari refuses is the number that decides how urgent migration is. **Record it.** |
+| First save / Reload | seconds, not minutes | note the time |
+| One edit | 1–3 records, a few ms | the app would feel slow |
+| A save aborted part-way | pass: nothing visible | **stop and report**: atomicity is the whole point |
+| Two tabs saving | `ConflictError` | **stop and report** |
+
+## B. The app itself with the new storage (15 minutes)
+
+Open `http://<ip>:8080/index.html?storage=v2`. A "new storage · experimental" badge should appear.
+
+- [ ] Create a book, type a few paragraphs, add a footnote and a photo.
+- [ ] Close the tab completely, reopen the same address (no `?storage`): everything is there, badge still shown.
+- [ ] Type, then immediately swipe Safari away. Reopen: the last words may be missing, but nothing is corrupted and the book opens.
+- [ ] **Backup all.** Open the file in Files and check it is a normal `.json`.
+- [ ] Open a second Safari tab on the same address, type in one, then type in the other: the second must say **Not saved** and explain. Reload it: both tabs agree.
+
+## C. The big case (iPad: the one that matters)
+
+On a **fresh** address (a different port, e.g. `node tests/device/serve.js 8081`) so nothing is carried over:
+
+- [ ] Open `…/tests/device/out/synthetic-91mb.json` (use the real file name that was printed) and save it to Files.
+- [ ] Open `…/index.html?storage=v2`, **Import**, choose it, pick **Restore entire library**. (An empty library needs no recovery file.)
+- [ ] Note how long it takes and whether the app stays responsive.
+- [ ] Do the same with the 65 MB file, choosing **Merge into this library**. Answer the "title only" questions, download the recovery file, tick the box, **Apply merge**.
+- [ ] Expected: it **saves** (the original storage refuses this size in Chromium). If Safari refuses or reloads, note exactly when.
+- [ ] Reload: the library is there. Merge the same file again: "Nothing to merge".
+- [ ] Type in a chapter: it saves quickly.
+- [ ] Settings → Safari → Advanced → Website Data (or the Home Screen app's storage): note the space this origin uses.
+
+## D. If something goes wrong
+
+- The app and the check page never delete anything outside their own origin.
+- To wipe a test origin completely: Safari → Settings → Advanced → Website Data → search the address → delete.
+- **Going back to the original storage is not offered once a library lives in the new one**, and may be impossible for a library above its single-record limit. For test libraries this does not matter; for yours it would, which is why nothing of yours is moved without a separate approval.
+
+## What to send back
+
+The copied results box for each size, the device and iOS version, whether the home-screen app was used, and any step above that differed from "Expect". Please say plainly whether a number came from the iPad or the laptop.

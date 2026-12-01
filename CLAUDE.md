@@ -29,6 +29,8 @@ index.html           markup, toolbar, modals
 js/app.js            the application, one IIFE
 js/compare.js        read-only library comparison; pure, runs in Node too
 js/merge.js          merge planning and restore validation; pure, runs in Node too
+js/store.js          record layout (split/join/diff) for the new storage; pure, runs in Node too
+js/storage-v2.js     the experimental separate-record storage; off by default
 tests/               fixtures, engine and browser suites (never published)
 css/styles.css       all styling, themed with CSS custom properties
 sw.js                service worker: network first, cache as offline fallback
@@ -71,8 +73,13 @@ behaviour is a regression, however much cleaner it reads.
   HTML to `innerHTML` (D-016).
 - `index.html` carries a Content-Security-Policy: no inline `<script>`, no
   inline `onclick=`/`onerror=`, no `eval`. Tests must not use `addScriptTag`.
-- The library is one IndexedDB value and Chromium refuses more than ~127 MiB of
-  it (D-014). Do not assume a library can grow without bound.
+- The original storage keeps the library as one IndexedDB value and Chromium
+  refuses more than ~127 MiB of it (D-014). The new storage (`?storage=v2`) has no
+  such limit but is experimental, off by default, **one-way**, and must never be
+  used to migrate an existing library without the owner's explicit approval and a
+  real-device test (D-017). It never touches the original database.
+- Images in chapters must be embedded (`data:`): the policy refuses remote ones
+  (D-018).
 
 ## Handling library content
 

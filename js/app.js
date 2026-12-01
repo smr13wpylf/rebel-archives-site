@@ -123,7 +123,17 @@
     if (storageFailed) return;
     storageFailed = true;
     setSaveStatus('Not saved', false, true);
-    alert('Your writing could not be saved to this device (' + (err && err.name ? err.name : 'storage error') + ').\n\n' +
+    var name = err && err.name;
+    if (name === 'ConflictError' || name === 'StaleError') {
+      alert('This library was changed in another tab or window, so your latest edits here were NOT saved: saving them would have overwritten that work.\n\n' +
+        'Nothing typed so far is lost — it is still open here. Use "Backup all" in the library to download a copy of what you see, then reload this tab.');
+      return;
+    }
+    if (name === 'BlockedStorage') {
+      alert(err.message + '\n\nNothing is being saved. Reload this tab, or use "Backup all" if you have anything open that you need to keep.');
+      return;
+    }
+    alert('Your writing could not be saved to this device (' + (name ? name : 'storage error') + ').\n\n' +
       'Nothing typed so far is lost — it is still open here. Use "Backup all" in the library ' +
       'to download a copy right now, then reload the app.');
   }
@@ -2145,7 +2155,8 @@
     p.sizeBox.innerHTML = '';
     if (!(p.mode === 'restore' && !p.validation.ok)) {
       var estimate = estimateLibraryBytes(nextLibraryBooks(p));
-      if (estimate > IDB_VALUE_LIMIT) {
+      // Only the original storage keeps the library as one value; the new one has no such ceiling.
+      if (backend.name === 'legacy' && estimate > IDB_VALUE_LIMIT) {
         p.sizeBox.appendChild(el('p', 'compare-warning',
           'The library after this would be about ' + Math.round(estimate / 1e6) + ' MB. Chromium-based browsers (Chrome, Edge, most Android browsers) ' +
           'refuse to store more than about ' + Math.round(IDB_VALUE_LIMIT / 1048576) + ' MiB in one piece, and Writing Studio stores the library in one piece, ' +
@@ -2963,10 +2974,172 @@
     }).catch(function () { /* offline install is best-effort */ });
   }
 
+  /* ---------------- Choosing the storage backend ----------------
+     Default: the original single-record storage, exactly as before.
+     The separate-record storage (js/storage-v2.js) is experimental and off. It
+     can only be turned on, deliberately, with ?storage=v2, and only in a browser
+     that has no library yet: this app never moves or copies an existing library
+     into it. Once a library lives there the app keeps using it, because falling
+     back to the original storage would show an empty library and let a second,
+     diverging one begin. */
+
+  var STORAGE_FLAG = 'rebelArchives.storage';
+  var storageUI = { notice: null };
+
+  function readFlag() { try { return localStorage.getItem(STORAGE_FLAG); } catch (e) { return null; } }
+  function writeFlag(v) {
+    try { if (v) localStorage.setItem(STORAGE_FLAG, v); else localStorage.removeItem(STORAGE_FLAG); } catch (e) { /* private mode */ }
+  }
+
+  function requestedStorage() {
+    var m = /[?&]storage=(v2|legacy)(&|$)/.exec(location.search);
+    return m ? m[1] : null;
+  }
+
+  /* Read-only look at the original storage: never creates, migrates or writes
+     anything. Says how many books it holds, or that it cannot tell. */
+  function peekLegacy(wantLibrary) {
+    var fromLocal = legacyLoad();                       // localStorage copy, read only
+    var local = fromLocal ? { books: fromLocal.books.length, library: fromLocal } : { books: 0, library: null };
+    if (typeof indexedDB === 'undefined' || !indexedDB || typeof indexedDB.databases !== 'function') {
+      return Promise.resolve({ books: local.books, library: local.library, unreadable: true });
+    }
+    return indexedDB.databases().then(function (list) {
+      if (!list.some(function (d) { return d.name === DB_NAME; })) return local;
+      return new Promise(function (resolve) {
+        var req = indexedDB.open(DB_NAME, 1);
+        req.onerror = req.onblocked = function () { resolve({ books: local.books, library: local.library, unreadable: true }); };
+        req.onsuccess = function () {
+          var conn = req.result;
+          try {
+            var get = conn.transaction(STORE, 'readonly').objectStore(STORE).get('db');
+            get.onsuccess = function () {
+              var lib = get.result && Array.isArray(get.result.books) ? get.result : null;
+              conn.close();
+              var n = Math.max(lib ? lib.books.length : 0, local.books);
+              resolve({ books: n, library: wantLibrary ? (lib || local.library) : null });
+            };
+            get.onerror = function () { conn.close(); resolve({ books: local.books, library: local.library, unreadable: true }); };
+          } catch (e) { conn.close(); resolve({ books: local.books, library: local.library, unreadable: true }); }
+        };
+      });
+    }, function () { return { books: local.books, library: local.library, unreadable: true }; });
+  }
+
+  function setStorageNotice(notice) { storageUI.notice = notice; renderStorageNotice(); }
+
+  function renderStorageNotice() {
+    var box = $('#storage-notice');
+    if (!box) return;
+    box.innerHTML = '';
+    var n = storageUI.notice;
+    box.hidden = !n;
+    if (!n) return;
+    box.appendChild(el('span', null, n.text));
+    (n.buttons || []).forEach(function (b) {
+      var btn = el('button', 'btn btn-small', b.label);
+      btn.type = 'button';
+      btn.addEventListener('click', b.run);
+      box.appendChild(btn);
+    });
+    if (!n.sticky) {
+      var x = el('button', 'btn btn-small', 'Dismiss');
+      x.type = 'button';
+      x.addEventListener('click', function () { setStorageNotice(null); });
+      box.appendChild(x);
+    }
+  }
+
+  function blockedBackend(message) {
+    var err = new Error(message);
+    err.name = 'BlockedStorage';
+    return {
+      name: 'blocked',
+      load: function () { return Promise.resolve(blankDB()); },
+      save: function () { return Promise.reject(err); }
+    };
+  }
+
+  function useV2() {
+    var b = RebelStorageV2.create();
+    b.onStale = function () {
+      backend = blockedBackend('Another tab or window is upgrading this library\'s storage, so this tab has been closed off from it.');
+      setStorageNotice({ sticky: true, text: 'Another tab is upgrading the storage. Reload this tab to continue; nothing here is being saved.' });
+    };
+    return b;
+  }
+
+  function chooseBackend() {
+    var V2 = window.RebelStorageV2;
+    var want = requestedStorage();
+    if (want) writeFlag(want);                                   // explicit and deliberate
+    var supported = !!(V2 && V2.available() && typeof indexedDB.databases === 'function');
+
+    if (!supported) {
+      if (readFlag() === 'v2') {
+        writeFlag(null);
+        setStorageNotice({ text: 'The new storage needs a browser that can list its databases (Chrome, Edge, Firefox 126+, Safari 14+). It was not turned on.' });
+      }
+      return Promise.resolve(legacyBackend);
+    }
+
+    return V2.exists().then(function (exists) {
+      if (exists) {
+        if (want === 'legacy') {
+          setStorageNotice({ text: 'This browser’s library already lives in the new storage, so it keeps using it. Going back is not offered: the original storage would show an empty library. Use “Backup all” to keep a portable copy.' });
+        }
+        return useV2();
+      }
+      if (readFlag() !== 'v2') return legacyBackend;             // THE DEFAULT
+      return peekLegacy(false).then(function (p) {
+        if (p.books || p.unreadable) {
+          writeFlag(null);
+          setStorageNotice({ text: 'The new storage was not turned on: this browser already has a library in the original storage' +
+            (p.unreadable && !p.books ? ' (or cannot say whether it does)' : ' (' + p.books + ' book' + (p.books === 1 ? '' : 's') + ')') +
+            '. It is only for a library that starts in it; nothing was moved or changed.' });
+          return legacyBackend;
+        }
+        return useV2();
+      });
+    }).catch(function () {
+      // Could not even ask. Never guess in favour of the new storage.
+      return legacyBackend;
+    });
+  }
+
+  function afterStorageChosen() {
+    var badge = $('#storage-badge');
+    if (badge) badge.hidden = backend.name !== 'v2';
+    if (backend.name !== 'v2') return;
+    // The original database must not quietly grow a second library.
+    peekLegacy(false).then(function (p) {
+      if (!p.books) return;
+      setStorageNotice({
+        text: 'A copy of a library (' + p.books + ' book' + (p.books === 1 ? '' : 's') + ') also exists in this browser’s original storage and is not kept in sync with this one. ' +
+          'Download it to compare it here with “Compare” or bring parts in with “Import”. Nothing has been changed.',
+        buttons: [{ label: 'Download the original-storage copy', run: function () {
+          peekLegacy(true).then(function (q) {
+            if (q.library) download('rebel-archives-original-storage-' + todayKey() + '.json', 'application/json', JSON.stringify(q.library, null, 2));
+          });
+        } }]
+      });
+    });
+  }
+
   // Storage is asynchronous now, so the first paint waits for the library.
-  load().then(function (loaded) {
+  chooseBackend().then(function (chosen) {
+    backend = chosen;
+    return backend.load().then(function (lib) { return lib || blankDB(); }, function (err) {
+      // Never fall back to another storage, and never save a blank library over what could not be read.
+      backend = blockedBackend('Your library could not be opened (' + (err && err.message ? err.message : 'storage error') + ').');
+      setStorageNotice({ sticky: true, text: 'Your library could not be opened: ' + (err && err.message ? err.message : 'storage error') +
+        ' Nothing has been changed or deleted, and nothing will be saved until this is resolved.' });
+      return blankDB();
+    });
+  }).then(function (loaded) {
     db = loaded;
     applyTheme();
     route();
+    afterStorageChosen();
   });
 })();

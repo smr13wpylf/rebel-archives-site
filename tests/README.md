@@ -13,6 +13,13 @@ named application directories, not `tests/`).
 | `browser/merge.browser.js` | Playwright | merge UI, side-by-side, inert markup, atomic write, repeat |
 | `browser/restore.browser.js` | Playwright | restore gates, validation, id preservation |
 | `browser/security.browser.js` | Playwright | 29 hostile vectors through every render path; legitimate content unchanged; both defence layers |
+| `store.test.js` | Node | record layout: split/join/diff, byte-identical backup, 2,000-step simulation |
+| `device/serve.test.js` | Node | the device server serves only what it should |
+| `browser/storage-legacy.browser.js` | Playwright | the original storage is unchanged |
+| `browser/storage-v2.browser.js` | Playwright | the new storage: off by default, atomic, two tabs, stale builds, quota |
+| `browser/privacy.browser.js` | Playwright | remote images are not fetched; embedded ones are |
+| `browser/device-check.browser.js` | Playwright | the iPad check page runs and passes in Chromium |
+| `browser/storage-v2-scale.browser.js` | Playwright, minutes | the 156 MB case on the new storage, with measurements |
 | `browser/scale.browser.js` | Playwright, minutes | the 156 MB case through the UI |
 
 `node tests/run-all.js [--scale]` runs them. Browser suites resolve `playwright`
@@ -24,3 +31,5 @@ vectors and the legitimate content that must survive), `fixtures/scale-library.j
 (deterministic libraries of a chosen size; also loads in the page).
 
 All results are headless Chromium on Linux. They say nothing about iPad or Safari.
+
+Device testing (laptop and iPad): see [../docs/DEVICE_TESTING.md](../docs/DEVICE_TESTING.md).

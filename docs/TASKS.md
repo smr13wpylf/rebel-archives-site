@@ -6,20 +6,22 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 ---
 
-# NEXT — decide the storage architecture, then Phase 3
+# NEXT — real-device validation, then decide S2
 
-**Priority architectural issue** ([D-014](DECISIONS.md)): a library above about
-127 MiB cannot be saved in Chromium, and the owner's 91 MB library plus a 65 MB
-file is over it. A phased migration is **proposed, not approved**:
-[STORAGE_MIGRATION_PROPOSAL.md](STORAGE_MIGRATION_PROPOSAL.md).
+S0 and S1 are built ([D-017](DECISIONS.md)). Before anything else:
 
-Decisions needed from the owner: (1) approve S0 and S1, which do not touch
-existing data, as the next work; (2) confirm a separate database over a version
-bump; (3) whether image-asset storage (S4) is in scope at all; (4) that
-migrating existing libraries (S2) waits for an iPad test the owner runs.
+1. **Run [DEVICE_TESTING.md](DEVICE_TESTING.md)** on the laptop and the iPad, on
+   synthetic data and an isolated address. The most important numbers: the size at
+   which Safari refuses a single record, and whether the 156 MB case saves.
+2. Over HTTPS: open the deployed preview once and confirm the app and service
+   worker load under the Content-Security-Policy (D-016).
+3. **Only then** decide **S2** (migrating an existing library: copy, verify,
+   switch, with a recovery file). It needs your explicit approval and a good iPad
+   result. Do not start it before both.
 
-Phase 3 (book metadata) is independent of that decision but adds to the library
-size; remember `sanitizeBook()`.
+Independent and unblocked: S3 (lazy loading, for iPad memory), once S1 has
+device results. S4 (image deduplication) stays a future milestone needing
+separate approval. Phase 3 (book metadata) can proceed; remember `sanitizeBook()`.
 
 ---
 
@@ -40,6 +42,7 @@ overwriting anything. No library is the master by default.
 - **2.2a Import modes, selective import, recovery** — **done**. Import dialog,
   recovery file confirmed by the person, atomic commit, 40 browser checks.
 - **Security fix (D-016)** — **done**. Imported HTML can no longer run script.
+- **Storage S0 + S1** — **done**, off by default (D-017). S2 and S4 gated.
 - **2.2b Merge and restore** — **done**. Chapter-level merge with previews and
   repeatability, restore behind four gates, 198 quick checks plus the 156 MB
   suites. Surfaced the storage ceiling (D-014).

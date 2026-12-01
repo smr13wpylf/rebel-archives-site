@@ -4,7 +4,7 @@
 **Updated:** 2026-12-01 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v20.
+the previously approved version. `CACHE_VERSION` is v21.
 
 ## Done
 
@@ -50,6 +50,39 @@ through a `backend` object whose only implementation is the original
 single-record storage, with **identical writes**. No second database exists, and
 a test asserts that.
 
+**Storage S1 — the separate-record backend, off by default** ([D-017](DECISIONS.md)).
+`js/storage-v2.js` keeps a library in its own database (`rebelArchives2`), one
+record per book and chapter, saved in one atomic transaction that writes only what
+changed and checks a write generation so two tabs or a stale copy cannot overwrite
+each other. Enabled only with `?storage=v2`, only in a browser with no library, and
+never touching the original database. **No existing library is migrated, deleted or
+moved.** A badge shows when it is in use.
+
+**Privacy — remote images in imported content are no longer fetched** ([D-018](DECISIONS.md)).
+Embedded pictures are untouched and original addresses stay in the stored text.
+
+**Device testing** is set up: `tests/device/` (an isolated server, a synthetic check
+page that runs on iPad Safari, sample-file generator) and
+[DEVICE_TESTING.md](DEVICE_TESTING.md).
+
+## Measurements (headless Chromium on Linux; **not** a device result)
+
+91 MB library, synthetic, this machine:
+
+| | Original storage | New storage |
+| --- | --- | --- |
+| Load | 0.7 s | 0.6 s |
+| JS heap after load | 186 MB | 188 MB |
+| One edit, transaction time | 336–377 ms (whole library) | 3–5 ms (3 records, largest 0.3 MB) |
+| Merge 65 MB file in (156 MB combined, ~150 MB result) | **refused** | **saved**, 0.2–0.3 s, 626 records |
+| Storage used (estimate) | — | 91.5 MB → 150.2 MB |
+| Backup all of the 150 MB library | — | 1.4 s; 564 + 204 chapters checked character by character against their sources |
+| Killed 15 / 60 / 120 ms into the save | — | library exactly as before, every time |
+| Killed 1.5 s into the save | — | complete merge |
+
+Memory is **not** improved by S1: the whole library is still held in memory
+(S3 is the fix). Headless Chromium has no memory ceiling like an iPad's.
+
 ## Test results
 
 All **simulated**: headless Chromium on Linux, synthetic fixtures only, no real
@@ -62,6 +95,12 @@ library data. Run everything with `node tests/run-all.js` (see
 | Merge engine (incl. randomised no-loss and repeat checks; 3,000-pair stress run once) | 63 passed |
 | Browser: smoke, import, merge, restore | 5 + 36 + 34 + 22 passed |
 | Browser: security (29 hostile vectors × every render path; legitimate content unchanged) | 64 passed |
+| Record layout (split / join / diff, 2,000-step simulation, mutation-checked) | 68 passed |
+| Browser: original storage unchanged | 8 passed |
+| Browser: new storage (off by default, byte-identical backup, minimal writes, aborts, retry, kill, quota, two tabs, stale builds, newer format) | 40 passed |
+| Browser: remote images not fetched | 9 passed |
+| Device tooling (server allow-list, check page) | 30 + 3 passed |
+| 156 MB on the new storage (`--scale`) | 22 passed |
 | Engine at 91 MB + 65 MB (156 MB combined) | 14 passed |
 | Browser at 91 MB + 30 MB / + 65 MB | 18 passed |
 
@@ -70,23 +109,19 @@ analysing 156 MB of libraries took about 1.1 s in Node and about 1.3 s in the
 page; building and verifying a 91 MB recovery file about 1 s; a 115 MB result
 saved in under a second.
 
-**Not exercised:** the service worker and policy over HTTPS (only `file://` was tested; an attempt to serve locally was declined by the sandbox, so it is unverified); the library changing between the recovery download and the
+**Not exercised:** a *real* storage quota (the override is not honoured for a `file://` origin here; an injected `QuotaExceededError` is used and the test says so); the service worker and policy over HTTPS (only `file://` was tested; an attempt to serve locally was declined by the sandbox, so it is unverified); the library changing between the recovery download and the
 write (needs a second tab); a *real* quota failure other than the size ceiling;
 anything on iPad or Safari.
 
 ## Blockers and decisions needed
 
 **1 · PRIORITY ARCHITECTURAL ISSUE: the library cannot exceed ~127 MiB in
-Chromium.** Measured: IndexedDB refuses a value over 133,169,152 bytes, and the
-library is one value. 91 MB + 65 MB = 156 MB **cannot be saved**; the app warns
-beforehand, refuses safely and says why (`scale.browser.js`, scenario B).
-Autosave hits the same wall as a library grows, and every save already rewrites
-everything. A phased migration to separate book, chapter and image records, with
-the portable JSON unchanged, is **proposed, not approved**:
-[STORAGE_MIGRATION_PROPOSAL.md](STORAGE_MIGRATION_PROPOSAL.md). Two measured
-facts shape it: raising the database version is blocked while the app is open in
-another tab, and the current build shows an *empty* library against a version-2
-database, so the proposal uses a separate database and never touches the old one.
+Chromium** ([D-014](DECISIONS.md)). Mitigated, not solved: the new storage
+(S1) has no such ceiling and saves the 156 MB case, but it is off by default,
+only for a library that starts there, and **one-way** ([D-017](DECISIONS.md)).
+Existing libraries (S2) wait for your explicit approval and a successful
+iPad run of [DEVICE_TESTING.md](DEVICE_TESTING.md). Proposal:
+[STORAGE_MIGRATION_PROPOSAL.md](STORAGE_MIGRATION_PROPOSAL.md).
 
 **2 · No real-device testing is possible from the development container.**
 iPad Safari, the installed Home Screen app, Safari's own limits (the ceiling in
