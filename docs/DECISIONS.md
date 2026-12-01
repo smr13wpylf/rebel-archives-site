@@ -6,6 +6,89 @@ writes the next line of code.
 
 ---
 
+## D-013 · A download request is not a saved file; a failed import changes nothing — 2026-12-01
+
+**Decision.** Two rules for every mode that writes to the library, built in
+Phase 2.2a and reused by 2.2b:
+
+1. **Initiating a download and confirming it are different facts.** A browser
+   reports that a download was requested, never that it finished or where it
+   went. The app therefore says only what it did ("your browser was asked to
+   download…"), and the write stays blocked until the person ticks "I have
+   checked that this file is saved". The app does verify what it *can*: the
+   recovery text is parsed back and must match the library's book and chapter
+   counts, or the import is blocked and nothing is changed. A fingerprint of the
+   library is stored with the recovery file; if the library differs at apply
+   time the file no longer counts and a fresh one is required. An empty library
+   has nothing to protect, so no recovery file is asked for.
+2. **Storage and memory change together or not at all.** `commitNewBooks()`
+   writes a candidate library first and updates the in-memory library only after
+   the IndexedDB transaction's `oncomplete`. Failure rejects to the caller (unlike
+   `persist()`, which swallows errors), leaves both untouched, says so, and
+   points at the recovery file.
+
+**Why.** "Download clicked" reported as "backup saved" is the exact false
+assurance that turns a recoverable failure into lost work.
+
+**Applies to** every import, including Markdown, text and HTML, which also
+append a book.
+
+---
+
+## D-012 · Chapter previews are side by side and expandable; reports omit manuscript text — 2026-12-01
+
+**Decision.** For a chapter that differs, the merge view lets the person expand a
+side-by-side preview of the two versions. Previews are built from text
+extracted from text nodes and inserted with `textContent`, never by assigning
+chapter HTML to `innerHTML` — chapters embed base64 images and note text in
+attributes, and the preview is not the place to execute or inflate them. Saved
+or exported comparison reports **exclude manuscript content by default**, as
+`stripReportContent()` does today. Including text in an export, if ever offered,
+is a separate explicit choice with a warning, not a default.
+
+**Why.** Judging a conflict needs the words; a file that circulates does not.
+Answers open question 3.
+
+---
+
+## D-011 · Restore may replace a non-empty library, under four conditions — 2026-12-01
+
+**Decision.** "Restore entire library" may target a library that already has
+content. It proceeds only with all of:
+
+1. **Explicit confirmation** that names what will be replaced and what replaces
+   it (book and word counts on each side), as a deliberate action separate from
+   choosing the file.
+2. **Validated incoming data.** The file is checked in full before anything is
+   touched; a structurally invalid file is rejected, not quietly repaired.
+   Preserved ids that collide are reported, and any remap is recorded in the
+   report.
+3. **A verified recovery backup** under D-013: built, read back, counted, and
+   confirmed saved by the person.
+4. **An atomic write** under D-013: all of the library or none of it.
+
+**Why.** Replacing is the useful case (a new device, a damaged library) and the
+dangerous one. Each condition removes one way for it to destroy the only copy.
+Answers open question 2.
+
+---
+
+## D-010 · Merge whole chapters; keep either version or both — 2026-12-01
+
+**Decision.** The merge unit is the chapter. For a chapter that differs between
+the two libraries the person may keep this library's version, keep the file's
+version, or keep both. Keeping both adds the other version as a new chapter with
+a fresh id and a label that distinguishes it, and overwrites nothing. There is
+never an automatic winner: not newer, not longer. Paragraph-level merging is
+deferred; revisit only if real use shows whole-chapter choice is not enough.
+
+**Why.** Chapter content is HTML with embedded images and note anchors.
+Whole-chapter choice cannot corrupt that structure; a paragraph-level merge can.
+It is also the form whose outcome a person can predict at a glance. Answers open
+question 1.
+
+---
+
 ## D-009 · User libraries are independent by design; backups are the transport — 2026-12-01
 
 **Decision.** Each installation keeps its own library, local to that browser and
@@ -148,23 +231,8 @@ allowlist both assume a real one may appear locally by accident.
 
 ## Open questions
 
-Settled by the architectural clarification of 2026-12-01: question 1 is
-answered by D-007 (weak candidate, reported not merged) and question 2 by D-008
-(read from prose, no schema field). Question 5 is answered in principle: any
-user picks their own merge destination, so no library is the master.
+None at present. The three that blocked Phase 2.2b are answered by D-010
+(merge), D-011 (restore) and D-012 (previews and reports). Earlier ones were
+settled by D-007, D-008 and D-009.
 
-These remain open and should not be settled by implementation convenience.
-
-1. **Merging two edited versions of one chapter.** When both sides changed, the
-   plan is to present both and let the user choose, with no automatic winner.
-   Is side-by-side with whole-chapter selection enough, or is paragraph-level
-   merging wanted? Whole-chapter is far simpler to make safe.
-
-2. **Restore semantics.** Should "restore entire library" replace the current
-   library outright (after a recovery backup is downloaded), or only restore
-   into an empty library? Replacing is more useful and more dangerous.
-
-3. **How much of a differing chapter should the report show?** It currently
-   reports word counts on each side. Showing the differing text would make
-   judgement easier but puts manuscript content into a view that can be saved
-   to a file — the saved report deliberately excludes manuscript text today.
+Add new questions here rather than settling them by implementation convenience.

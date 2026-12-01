@@ -147,6 +147,9 @@ impossible:
    at the same time. Round-tripping a library through export and import is
    therefore *lossy for anything new*.
 
+As of Phase 2.2a, imports reach `sanitizeBook()` only through the import
+dialog and are written by `commitNewBooks()`; the sanitising itself is unchanged.
+
 Both behaviours are intentional for the "import as copies" case and must be
 preserved as an explicit option, not removed.
 

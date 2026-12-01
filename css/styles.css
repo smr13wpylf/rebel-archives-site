@@ -983,3 +983,16 @@ body.focus-mode .page {
 
   .page { padding: 36px 26px 64px; }
 }
+
+/* ---------- Import dialog ---------- */
+.import-body { overflow-y: auto; max-height: 62vh; padding-right: 2px; }
+.import-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.import-report { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--bg); }
+.import-report summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.import-report-body { margin-top: 10px; }
+.import-mode, .import-pick, .import-confirm { display: block; padding: 5px 0; font-size: 13.5px; cursor: pointer; }
+.import-pick { padding: 4px 0; }
+.import-titles { margin: 4px 0 6px; padding-left: 20px; font-size: 13.5px; }
+.import-recovery-row { display: flex; gap: 8px; margin: 6px 0; }
+.import-status { margin: 10px 2px 0; min-height: 1.2em; font-size: 13px; color: var(--ink-soft); }
+.import-status-bad { color: #c0392b; }

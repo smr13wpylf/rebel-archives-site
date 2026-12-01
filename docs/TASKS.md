@@ -6,78 +6,46 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 ---
 
-# NEXT ASSIGNMENT — Phase 2.2a · Import modes, selective import, recovery
+# NEXT ASSIGNMENT — Phase 2.2b · Merge and restore
 
-This is scoped so that none of the open questions in
-[DECISIONS.md](DECISIONS.md#open-questions) block it. Merge and restore are
-2.2b and wait on answers.
-
-## Goal
-
-Turn today's single Import action into an explicit choice of mode, add
-selective import, and put the safety machinery in place that every later
-writing mode will reuse.
+No open questions block this; decisions are
+[D-010](DECISIONS.md), [D-011](DECISIONS.md) and [D-012](DECISIONS.md), and the
+safety machinery already exists from 2.2a — reuse it, do not rebuild it:
+`buildRecoveryFile()` / `downloadRecovery()` (verified recovery file, confirmed
+by the person), `libraryStamp()`, `commitNewBooks()` (atomic write; generalise it
+to "commit a candidate library" for merge and restore), and the import dialog
+pattern in `openImportDialog()`.
 
 ## Build
 
-**1 · An import mode dialog.** When a file is chosen for import, show the
-comparison report first (reuse `RebelCompare.compareLibraries` and the existing
-report rendering), then offer:
+**1 · Merge** — pick the destination (no library is the master). Pair books using
+the comparison report. Per differing chapter: keep this version, keep the file's,
+or keep both (the other becomes a new chapter, fresh id, visibly labelled).
+Never auto-resolve. Chapters unique to one side are added, never dropped.
+Expandable side-by-side preview per differing chapter, built from extracted
+text with `textContent`, never chapter HTML in `innerHTML`. Apply only after a
+preview of the whole result, a confirmed recovery file, and an atomic commit.
 
-- **Import as copies** — today's behaviour exactly, via `sanitizeBook()`:
-  fresh ids, appended, nothing existing touched. Keep this the default.
-- **Import selected books** — checkboxes per book in the incoming file;
-  selected books are imported as copies. Default every box to unchecked.
-- *(Merge and Restore appear here in 2.2b — leave the slots out for now rather
-  than shipping disabled buttons.)*
+**2 · Restore** — replace the whole library from a backup, ids preserved. Allowed
+into a non-empty library only with explicit confirmation naming counts on both
+sides, full validation first (reject, do not repair), a confirmed recovery file,
+and an atomic commit. Report id collisions and any remap.
 
-**2 · A recovery backup before any write.** Any mode that modifies the library
-downloads a full backup of the current library first, using the same format as
-**Backup all**, named `rebel-archives-recovery-<date>.json`. If the download
-cannot be produced, stop and change nothing.
+**3 · Reports** — saved comparison/merge reports keep excluding manuscript text
+(`stripReportContent()`).
 
-**3 · Honest success reporting.** Report success only after the IndexedDB
-transaction fires `oncomplete`. On failure, say what failed, confirm nothing
-was changed, and point at the recovery file. `idbPut` already resolves on
-`oncomplete`; make sure the import path awaits it rather than assuming.
+## Acceptance
 
-**4 · A preview of what will happen** before applying: how many books will be
-added, their titles, and a clear statement that nothing existing is modified in
-either of these two modes.
-
-## Files
-
-- `js/app.js` — import handler (currently around the `#import-file` change
-  listener), new mode dialog, recovery backup helper
-- `index.html` — the mode dialog markup
-- `css/styles.css` — reuse `.modal` and `.compare-*` classes; add as little as
-  possible
-- `sw.js` — bump `CACHE_VERSION`
-
-No new published asset is expected. If one is added it must go in `SHELL` in
-`sw.js` **and** the allowlist in `.github/workflows/pages.yml`.
-
-## Acceptance criteria
-
-- [ ] Importing a v1 backup with **Import as copies** produces exactly today's
-      result: books appended, fresh ids, existing books untouched
-- [ ] **Import selected books** imports only the checked books
-- [ ] Nothing is written until the user confirms in the preview
-- [ ] A recovery backup is downloaded before any write, and a failure to
-      produce one aborts the import
-- [ ] Success is reported only after the transaction completes; a simulated
-      write failure reports failure and leaves the library intact
-- [ ] Markdown, text and HTML import still work unchanged
-- [ ] Damaged JSON, valid JSON with no books, and an empty file still produce
-      their existing distinct messages
-- [ ] `node tests/compare.test.js` still passes; new engine logic gets tests
-- [ ] Browser check: library byte-identical after a cancelled import
-
-## Fixtures
-
-`tests/fixtures/synthetic-libraries.js` provides two small libraries covering
-every comparison relationship. Extend it rather than inventing new shapes
-inline. Never use real library data.
+- [ ] Nothing is written before the final confirmation; cancel leaves storage
+      byte-identical
+- [ ] Keep-this / keep-file / keep-both each verified on a divergent chapter
+- [ ] Restore into a non-empty library blocked until validation passes and the
+      recovery file is confirmed; invalid files rejected with storage untouched
+- [ ] Simulated write failure leaves storage and memory unchanged, and says so
+- [ ] Merge and restore results survive a reload
+- [ ] `sanitizeBook()` and the schema doc updated if anything new is stored
+- [ ] Existing 38 engine tests, the import dialog checks and smoke checks pass;
+      new engine logic (pairing, chapter plan) is pure and tested in Node
 
 ---
 
@@ -95,8 +63,9 @@ overwriting anything. No library is the master by default.
 
 - **2.1 Comparison (read-only)** — **done**. Engine, report, 38 engine tests,
   15 browser checks.
-- **2.2a Import modes, selective import, recovery** — **next**, specified above.
-- **2.2b Merge and restore** — blocked on open questions 1 and 2.
+- **2.2a Import modes, selective import, recovery** — **done**. Import dialog,
+  recovery file confirmed by the person, atomic commit, 40 browser checks.
+- **2.2b Merge and restore** — **next**, specified above.
   Merge selected books and chapters with per-conflict controls; restore an
   entire library from backup preserving ids. Never auto-resolve by newer or
   longer. Any id collision that forces a remap is recorded in the report and in

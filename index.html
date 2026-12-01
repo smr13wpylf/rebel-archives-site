@@ -178,6 +178,20 @@
   </div>
 </div>
 
+<!-- ========== IMPORT (preview, then confirm) ========== -->
+<div id="import-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="import-title">
+    <h2 class="modal-title" id="import-title">Import</h2>
+    <div id="import-body" class="import-body"></div>
+    <p id="import-status" class="import-status" role="status" aria-live="polite"></p>
+    <div class="modal-actions">
+      <span class="modal-spacer"></span>
+      <button id="import-cancel" class="btn" type="button">Cancel</button>
+      <button id="import-apply" class="btn btn-primary" type="button" disabled>Import</button>
+    </div>
+  </div>
+</div>
+
 <!-- ========== NOTE EDITOR ========== -->
 <div id="note-modal" class="modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">

@@ -1718,8 +1718,12 @@
 
   /* ---------------- Backup / import ---------------- */
 
+  // One serializer for "Backup all" and the import recovery file, so the two
+  // can never drift into different formats.
+  function backupText() { return JSON.stringify(db, null, 2); }
+
   $('#btn-backup').addEventListener('click', function () {
-    download('rebel-archives-backup-' + todayKey() + '.json', 'application/json', JSON.stringify(db, null, 2));
+    download('rebel-archives-backup-' + todayKey() + '.json', 'application/json', backupText());
   });
 
   librarySearch.addEventListener('input', renderLibrary);
@@ -1842,8 +1846,10 @@
       var claimsJSON = /\.json$/i.test(file.name) || /^[\[{]/.test(raw.trim());
 
       var books = null;
+      var parsed = null; // kept so the dialog can compare the file with this library
       try {
-        books = booksFromJSON(JSON.parse(raw));
+        parsed = JSON.parse(raw);
+        books = booksFromJSON(parsed);
         if (!books && claimsJSON) {
           alert('"' + file.name + '" is valid JSON but contains no books.\n\n' +
             'Make sure you picked the file created by "Backup all".');
@@ -1863,6 +1869,7 @@
         var text = /<\s*(html|body|section|p|h[1-6]|div)\b/i.test(raw) ? htmlToMarkdown(raw) : raw;
         var book = bookFromText(text, baseName);
         books = book ? [book] : null;
+        parsed = null; // prose that merely parses as JSON is not a library to compare
       }
 
       if (!books || !books.length) {
@@ -1873,13 +1880,330 @@
         return;
       }
 
-      books.forEach(function (b) { db.books.push(b); });
-      persist();
-      renderLibrary();
-      alert('Imported ' + books.length + ' book' + (books.length === 1 ? '' : 's') + '.');
+      // Nothing is written here. The dialog previews, and only its confirm
+      // button reaches commitNewBooks().
+      openImportDialog(file.name, books, books.length && parsed ? parsed : null);
     };
 
     reader.readAsText(file);
+  });
+
+  /* ---------------- Import dialog (Phase 2.2a) ----------------
+     Modes: "copies" (every book in the file) and "selected" (ticked books).
+     Both only ever append fresh-id copies, so nothing already in the library
+     can be modified by either. The dialog previews, requires a recovery file
+     first, and writes through commitNewBooks(), which changes neither storage
+     nor memory unless the IndexedDB transaction completes. */
+
+  var importModal = $('#import-modal');
+  var importBody = $('#import-body');
+  var importStatus = $('#import-status');
+  var importApply = $('#import-apply');
+  var importCancel = $('#import-cancel');
+  var pendingImport = null;
+  var importBusy = false;
+
+  /* Cheap fingerprint of what the recovery file contains, to notice the
+     library changing between "download recovery" and "import". */
+  function libraryStamp() {
+    return db.books.map(function (b) {
+      return b.id + ':' + b.updatedAt + ':' + b.chapters.length + ':' + b.lastTotalWords;
+    }).join('|');
+  }
+
+  /* Serialise the current library and prove the text parses back to the same
+     shape before it is offered for download. Throws if it cannot. */
+  function buildRecoveryFile() {
+    flushSave();
+    var text = backupText();
+    var back = JSON.parse(text);
+    function chapterTotal(list) {
+      return list.reduce(function (n, b) { return n + (Array.isArray(b.chapters) ? b.chapters.length : 0); }, 0);
+    }
+    if (!back || !Array.isArray(back.books) || back.books.length !== db.books.length ||
+        chapterTotal(back.books) !== chapterTotal(db.books)) {
+      throw new Error('the backup did not read back correctly');
+    }
+    return { text: text, bytes: text.length };
+  }
+
+  function setImportStatus(text, bad) {
+    importStatus.textContent = text || '';
+    importStatus.className = 'import-status' + (bad ? ' import-status-bad' : '');
+  }
+
+  function chosenImportBooks() {
+    var p = pendingImport;
+    if (!p) return [];
+    if (p.mode === 'copies') return p.books.slice();
+    return p.books.filter(function (b, i) { return p.picked[i]; });
+  }
+
+  function needsRecovery() { return db.books.length > 0; }
+
+  function canApplyImport() {
+    var p = pendingImport;
+    if (!p || importBusy || !chosenImportBooks().length) return false;
+    return !needsRecovery() || p.recovery.state === 'confirmed';
+  }
+
+  function refreshImport() {
+    var p = pendingImport;
+    if (!p) return;
+    p.listBox.hidden = p.mode !== 'selected';
+
+    var chosen = chosenImportBooks();
+    p.preview.innerHTML = '';
+    if (!chosen.length) {
+      p.preview.appendChild(el('p', null, 'No books selected yet.'));
+    } else {
+      p.preview.appendChild(el('p', null, chosen.length + ' book' + (chosen.length === 1 ? '' : 's') +
+        ' will be added to this library as new copies:'));
+      var ul = el('ul', 'import-titles');
+      chosen.slice(0, 12).forEach(function (b) { ul.appendChild(el('li', null, b.title)); });
+      p.preview.appendChild(ul);
+      if (chosen.length > 12) p.preview.appendChild(el('div', 'compare-sub', '…and ' + (chosen.length - 12) + ' more'));
+    }
+    p.preview.appendChild(el('p', 'compare-sub',
+      'Nothing already in your library is changed, renamed, merged or removed by this import.'));
+
+    renderRecovery();
+    importApply.disabled = !canApplyImport();
+    importApply.textContent = chosen.length > 1 ? 'Import ' + chosen.length + ' books' : 'Import book';
+  }
+
+  function renderRecovery() {
+    var p = pendingImport;
+    var box = p.recoveryBox;
+    box.innerHTML = '';
+    box.appendChild(el('h3', 'compare-group-title', 'Recovery file'));
+
+    if (!needsRecovery()) {
+      box.appendChild(el('p', 'compare-sub', 'This library is empty, so there is nothing to back up first.'));
+      return;
+    }
+    var r = p.recovery;
+    box.appendChild(el('p', 'compare-sub',
+      'Before anything is written, save a full copy of this library. It is the same file "Backup all" makes.'));
+
+    var row = el('div', 'import-recovery-row');
+    var dl = el('button', 'btn' + (r.state === 'none' ? ' btn-primary' : ''), r.state === 'none' ? 'Download recovery file' : 'Download again');
+    dl.type = 'button';
+    dl.addEventListener('click', downloadRecovery);
+    row.appendChild(dl);
+    box.appendChild(row);
+
+    if (r.state === 'none') return;
+
+    // The browser reports that a download was requested, never that it finished
+    // or where it went. So the app says only what it did, and asks the person.
+    box.appendChild(el('p', 'compare-sub',
+      'Your browser was asked to download ' + r.filename + ' (' + Math.round(r.bytes / 1024).toLocaleString() +
+      ' KB, ' + db.books.length + ' book' + (db.books.length === 1 ? '' : 's') + '). ' +
+      'Browsers do not tell this app whether a download finished or where it went — look for the file in your downloads before continuing.'));
+    var label = el('label', 'import-confirm');
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = r.state === 'confirmed';
+    cb.addEventListener('change', function () {
+      r.state = cb.checked ? 'confirmed' : 'started';
+      importApply.disabled = !canApplyImport();
+    });
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(' I have checked that ' + r.filename + ' is saved on this device'));
+    box.appendChild(label);
+  }
+
+  function downloadRecovery() {
+    var p = pendingImport;
+    if (!p || importBusy) return;
+    var file;
+    try {
+      file = buildRecoveryFile();
+    } catch (e) {
+      p.recovery.state = 'none';
+      setImportStatus('The recovery file could not be created (' + e.message + '), so the import is blocked. Nothing was changed.', true);
+      refreshImport();
+      return;
+    }
+    var name = 'rebel-archives-recovery-' + todayKey() + '.json';
+    download(name, 'application/json', file.text);
+    p.recovery = { state: 'started', filename: name, bytes: file.bytes, stamp: libraryStamp() };
+    setImportStatus('');
+    refreshImport();
+  }
+
+  function openImportDialog(fileName, books, parsed) {
+    var p = pendingImport = {
+      fileName: fileName,
+      books: books,
+      mode: 'copies',
+      picked: books.map(function () { return false; }), // every box starts unchecked
+      recovery: { state: 'none' }
+    };
+    importBody.innerHTML = '';
+    setImportStatus('');
+    importBusy = false;
+    importCancel.disabled = false;
+    $('#import-title').textContent = 'Import from ' + fileName;
+
+    importBody.appendChild(el('p', 'compare-note',
+      books.length + ' book' + (books.length === 1 ? '' : 's') + ' found. Nothing is written until you confirm below.'));
+
+    // Comparison is informational: a failure there must not block an import.
+    if (parsed && db.books.length) {
+      try {
+        var other = Array.isArray(parsed) ? { books: parsed } : (Array.isArray(parsed.books) ? parsed : { books: [parsed] });
+        var report = RebelCompare.compareLibraries(db, other, { leftName: 'This device', rightName: fileName });
+        var details = document.createElement('details');
+        details.className = 'import-report';
+        details.open = true;
+        details.appendChild(el('summary', null, 'How this file relates to your library'));
+        var holder = el('div', 'import-report-body');
+        renderCompareReport(report, holder);
+        details.appendChild(holder);
+        importBody.appendChild(details);
+      } catch (e) {
+        importBody.appendChild(el('p', 'compare-sub', 'The comparison could not be produced (' + e.message + '). The import itself is unaffected.'));
+      }
+    }
+
+    if (books.length > 1) {
+      var modes = el('div', 'import-section');
+      modes.appendChild(el('h3', 'compare-group-title', 'How to import'));
+      [['copies', 'Import as copies', 'Add every book in the file.'],
+       ['selected', 'Import selected books', 'Choose which books to add.']].forEach(function (m) {
+        var label = el('label', 'import-mode');
+        var radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'import-mode';
+        radio.value = m[0];
+        radio.checked = m[0] === p.mode;
+        radio.addEventListener('change', function () { p.mode = m[0]; refreshImport(); });
+        label.appendChild(radio);
+        label.appendChild(el('strong', null, ' ' + m[1]));
+        label.appendChild(el('span', 'compare-sub', ' — ' + m[2]));
+        modes.appendChild(label);
+      });
+      importBody.appendChild(modes);
+
+      p.listBox = el('div', 'import-section');
+      var tools = el('div', 'import-recovery-row');
+      [['Select all', true], ['Clear', false]].forEach(function (t) {
+        var b = el('button', 'btn btn-small', t[0]);
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          p.picked = p.picked.map(function () { return t[1]; });
+          p.listBox.querySelectorAll('input[type=checkbox]').forEach(function (c) { c.checked = t[1]; });
+          refreshImport();
+        });
+        tools.appendChild(b);
+      });
+      p.listBox.appendChild(tools);
+      books.forEach(function (b, i) {
+        var label = el('label', 'import-pick');
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.addEventListener('change', function () { p.picked[i] = cb.checked; refreshImport(); });
+        label.appendChild(cb);
+        label.appendChild(el('span', null, ' ' + b.title));
+        label.appendChild(el('span', 'compare-sub', ' — ' + b.chapters.length + ' chapter' + (b.chapters.length === 1 ? '' : 's') +
+          ', ' + bookTotalWords(b).toLocaleString() + ' words'));
+        p.listBox.appendChild(label);
+      });
+      importBody.appendChild(p.listBox);
+    } else {
+      p.listBox = el('div'); // single book: nothing to choose
+      p.listBox.hidden = true;
+    }
+
+    var prev = el('div', 'import-section');
+    prev.appendChild(el('h3', 'compare-group-title', 'What will happen'));
+    p.preview = el('div');
+    prev.appendChild(p.preview);
+    importBody.appendChild(prev);
+
+    p.recoveryBox = el('div', 'import-section');
+    importBody.appendChild(p.recoveryBox);
+
+    refreshImport();
+    importModal.hidden = false;
+  }
+
+  function closeImportDialog() {
+    if (importBusy) return;
+    importModal.hidden = true;
+    importBody.innerHTML = '';
+    pendingImport = null;
+  }
+
+  /* Append books so that storage and memory change together or not at all.
+     The candidate library is written first; memory is updated only after the
+     transaction's oncomplete has fired. Queued behind earlier saves so it
+     never overlaps one, and unlike persist() it reports failure to the caller
+     instead of swallowing it. */
+  function commitNewBooks(newBooks) {
+    var result = writeChain.then(function () {
+      var next = {};
+      Object.keys(db).forEach(function (k) { next[k] = db[k]; });
+      next.books = db.books.concat(newBooks);
+      var write = idb ? idbPut('db', next) : new Promise(function (resolve) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        resolve();
+      });
+      return write.then(function () {
+        newBooks.forEach(function (b) { db.books.push(b); });
+      });
+    });
+    writeChain = result.catch(function () { /* the caller handles it; keep the queue alive */ });
+    return result;
+  }
+
+  function applyImport() {
+    var p = pendingImport;
+    if (!p || importBusy) return;
+    var chosen = chosenImportBooks();
+    if (!chosen.length) return;
+
+    if (needsRecovery()) {
+      if (p.recovery.state !== 'confirmed') {
+        setImportStatus('Save and confirm the recovery file first.', true);
+        return;
+      }
+      if (libraryStamp() !== p.recovery.stamp) {
+        p.recovery = { state: 'none' };
+        setImportStatus('Your library changed after the recovery file was made, so that file no longer matches. Download a fresh one.', true);
+        refreshImport();
+        return;
+      }
+    }
+
+    flushSave();
+    importBusy = true;
+    importApply.disabled = true;
+    importCancel.disabled = true;
+    setImportStatus('Saving…');
+
+    commitNewBooks(chosen).then(function () {
+      importBusy = false;
+      closeImportDialog();
+      renderLibrary();
+      alert('Imported ' + chosen.length + ' book' + (chosen.length === 1 ? '' : 's') + '.');
+    }, function (err) {
+      importBusy = false;
+      importCancel.disabled = false;
+      var rec = p.recovery.state === 'confirmed' ? ' The recovery file you saved, ' + p.recovery.filename +
+        ', is a complete copy of the library from before this attempt.' : '';
+      setImportStatus('The import could not be saved (' + (err && err.name ? err.name : 'storage error') + '). ' +
+        'Nothing was changed: your library is exactly as it was and none of these books were added.' + rec, true);
+      importApply.disabled = !canApplyImport();
+    });
+  }
+
+  importApply.addEventListener('click', applyImport);
+  importCancel.addEventListener('click', closeImportDialog);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !importModal.hidden) closeImportDialog();
   });
 
   /* ---------------- Library comparison (read only) ----------------
@@ -1956,8 +2280,9 @@
     rightHasMore: 'The file has more'
   };
 
-  function renderCompareReport(report) {
-    compareBody.innerHTML = '';
+  function renderCompareReport(report, target) {
+    var out = target || compareBody;
+    out.innerHTML = '';
 
     var head = el('div', 'compare-summary');
     head.appendChild(el('p', null,
@@ -1968,17 +2293,17 @@
       s.identicalBooks + ' identical · ' + s.divergentBooks + ' edited on both sides · ' +
       (s.leftHasMore + s.rightHasMore) + ' one side ahead · ' +
       s.booksOnlyLeft + ' only here · ' + s.booksOnlyRight + ' only in the file'));
-    compareBody.appendChild(head);
+    out.appendChild(head);
 
     if (s.divergentBooks) {
-      compareBody.appendChild(el('p', 'compare-warning',
+      out.appendChild(el('p', 'compare-warning',
         'Where both sides changed, neither is assumed to be the newer one — there is no shared history to tell them apart. Both versions are listed for you to judge.'));
     }
 
-    report.pairs.forEach(function (pair) { compareBody.appendChild(pairRow(pair)); });
+    report.pairs.forEach(function (pair) { out.appendChild(pairRow(pair)); });
 
-    if (report.leftOnly.length) compareBody.appendChild(onlyList('Only on this device', report.leftOnly));
-    if (report.rightOnly.length) compareBody.appendChild(onlyList('Only in the file', report.rightOnly));
+    if (report.leftOnly.length) out.appendChild(onlyList('Only on this device', report.leftOnly));
+    if (report.rightOnly.length) out.appendChild(onlyList('Only in the file', report.rightOnly));
 
     if (report.sharedSources.length) {
       var box = el('div', 'compare-group');
@@ -1991,7 +2316,7 @@
           '  ·  file: ' + entry.right.map(function (x) { return x.book + ' › ' + (x.chapter || 'untitled'); }).join(', ')));
         box.appendChild(row);
       });
-      compareBody.appendChild(box);
+      out.appendChild(box);
     }
 
     var issues = report.issues;
@@ -2011,11 +2336,11 @@
         ibox.appendChild(el('div', 'compare-sub',
           'Same id used for different books: ' + issues.idCollisions.length + ' (a merge would have to renumber these)'));
       }
-      compareBody.appendChild(ibox);
+      out.appendChild(ibox);
     }
 
     if (!report.pairs.length && !report.leftOnly.length && !report.rightOnly.length) {
-      compareBody.appendChild(el('p', 'compare-sub', 'Both libraries are empty.'));
+      out.appendChild(el('p', 'compare-sub', 'Both libraries are empty.'));
     }
   }
 
