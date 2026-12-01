@@ -6,21 +6,20 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 ---
 
-# NEXT — a decision, then Phase 3
+# NEXT — decide the storage architecture, then Phase 3
 
-**Decide first: the storage ceiling** ([D-014](DECISIONS.md)). A library above
-about 127 MiB cannot be saved in Chromium, and the owner's 91 MB library plus
-a 65 MB file is over it. Nothing else on the roadmap makes this smaller, and
-Phase 3 metadata adds to it. The options are laid out in D-014; none should be
-started without approval, because per-book storage migrates the only copy of
-the work.
+**Priority architectural issue** ([D-014](DECISIONS.md)): a library above about
+127 MiB cannot be saved in Chromium, and the owner's 91 MB library plus a 65 MB
+file is over it. A phased migration is **proposed, not approved**:
+[STORAGE_MIGRATION_PROPOSAL.md](STORAGE_MIGRATION_PROPOSAL.md).
 
-**Independent of that decision, and worth doing soon:** close the editor's
-`innerHTML` gap ([D-016](DECISIONS.md)): sanitise or sandbox stored chapter
-HTML when it is rendered, without changing what is stored, and extend
-`merge.browser.js`'s hostile-markup check to opening the chapter.
+Decisions needed from the owner: (1) approve S0 and S1, which do not touch
+existing data, as the next work; (2) confirm a separate database over a version
+bump; (3) whether image-asset storage (S4) is in scope at all; (4) that
+migrating existing libraries (S2) waits for an iPad test the owner runs.
 
-**Then Phase 3 — book metadata** (below). Remember `sanitizeBook()`.
+Phase 3 (book metadata) is independent of that decision but adds to the library
+size; remember `sanitizeBook()`.
 
 ---
 
@@ -40,6 +39,7 @@ overwriting anything. No library is the master by default.
   15 browser checks.
 - **2.2a Import modes, selective import, recovery** — **done**. Import dialog,
   recovery file confirmed by the person, atomic commit, 40 browser checks.
+- **Security fix (D-016)** — **done**. Imported HTML can no longer run script.
 - **2.2b Merge and restore** — **done**. Chapter-level merge with previews and
   repeatability, restore behind four gates, 198 quick checks plus the 156 MB
   suites. Surfaced the storage ceiling (D-014).

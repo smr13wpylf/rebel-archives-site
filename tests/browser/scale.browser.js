@@ -25,7 +25,7 @@ async function scenario(name, newBooks) {
   H.section(name);
 
   await page.goto(H.APP_URL);
-  await page.addScriptTag({ path: path.join(H.REPO, 'tests', 'fixtures', 'scale-library.js') });
+  await page.evaluate(fs.readFileSync(path.join(H.REPO, 'tests', 'fixtures', 'scale-library.js'), 'utf8'));   // not addScriptTag: that is an inline script, which the CSP refuses
   let lap = clock();
   await page.evaluate(b => { window.__left = ScaleLibrary.make({ tag: 'L', books: 60, chapters: 6, bytes: b, seed: 11 }); }, BYTES);
   await t.seed(await page.evaluate(() => window.__left));

@@ -192,6 +192,91 @@
     return countWordsInText(tmp.textContent);
   }
 
+  /* ---------------- Untrusted chapter HTML ----------------
+     Chapter HTML can come from a backup or HTML file someone else made, and
+     assigning it to a live element's innerHTML runs <img onerror=…> and the
+     like. A script running here could read the whole library (it is all one
+     IndexedDB record) and reach the network. So stored or imported HTML is
+     passed through cleanHTML() before it reaches a live element.
+
+     This removes only what can execute, not everything the editor does not
+     produce: older chapters may hold div, span, links and styles, and
+     rewriting them would silently change the user's work. When nothing needs
+     removing the very same string comes back, byte for byte. A
+     Content-Security-Policy in index.html is a second, independent layer. */
+
+  var UNSAFE_ELEMENTS = 'script,style,iframe,frame,frameset,object,embed,applet,base,meta,link,form,input,button,' +
+    'textarea,select,option,svg,math,noscript,noembed,noframes,xmp,plaintext,template,title,portal,audio,video,source,track,canvas,dialog';
+  // The raw-text and foreign-content elements are also the ones mutation-XSS
+  // tricks rely on, which is why they go even though most cannot run script alone.
+  var URL_ATTRS = { href: 1, src: 1, action: 1, formaction: 1, 'xlink:href': 1, data: 1, poster: 1, background: 1, ping: 1, codebase: 1, longdesc: 1, cite: 1 };
+
+  function urlIsSafe(el, name, value) {
+    // A base64 photo is the common, enormous case: do not scan megabytes for it.
+    if (el.tagName === 'IMG' && name === 'src' && value.slice(0, 11) === 'data:image/') return true;
+    // Browsers ignore control characters and whitespace anywhere in a scheme.
+    var v = '';
+    for (var i = 0; i < value.length; i++) {
+      var c = value.charCodeAt(i);
+      var invisible = c <= 32 || (c >= 127 && c <= 159) || c === 173 || (c >= 8203 && c <= 8207) || c === 8232 || c === 8233 || c === 65279;
+      if (!invisible) v += value.charAt(i);
+    }
+    v = v.toLowerCase();
+    if (/^(javascript|vbscript|livescript|mocha):/.test(v)) return false;
+    if (v.slice(0, 5) === 'data:') return el.tagName === 'IMG' && name === 'src' && v.slice(0, 11) === 'data:image/';
+    return true;
+  }
+
+  function stripActiveContent(root) {
+    var changed = false;
+    root.querySelectorAll(UNSAFE_ELEMENTS).forEach(function (el) { el.remove(); changed = true; });
+    root.querySelectorAll('*').forEach(function (el) {
+      Array.prototype.slice.call(el.attributes).forEach(function (attr) {
+        var name = attr.name.toLowerCase();
+        if (name.slice(0, 2) === 'on' || name === 'srcdoc' || (URL_ATTRS[name] && !urlIsSafe(el, name, attr.value))) {
+          el.removeAttribute(attr.name);
+          changed = true;
+        }
+      });
+    });
+    return changed;
+  }
+
+  function inertBody(html) {
+    return new DOMParser().parseFromString('<!doctype html><body>' + html, 'text/html').body;
+  }
+
+  function cleanHTML(html) {
+    html = String(html == null ? '' : html);
+    var body = inertBody(html);
+    if (!stripActiveContent(body)) return html;            // nothing to remove: untouched
+    // Serialising and re-parsing can differ, so keep going until it is stable,
+    // and give up to plain text rather than ever return something unverified.
+    for (var pass = 0; pass < 3; pass++) {
+      var out = body.innerHTML;
+      body = inertBody(out);
+      if (!stripActiveContent(body)) return out;
+    }
+    return body.textContent.split(/\n{2,}/).map(function (t) {
+      var d = document.createElement('div');
+      d.textContent = t;
+      return '<p>' + d.innerHTML + '</p>';
+    }).join('');
+  }
+
+  var cleanCache = Object.create(null);
+
+  /* Cleaned HTML of a chapter, remembered until its text changes, so searching
+     a whole book does not re-parse every chapter on every keystroke. */
+  function safeChapterHTML(ch) {
+    var html = ch.content || '';
+    var hit = cleanCache[ch.id];
+    if (hit && hit.html === html) return hit.clean;
+    var clean = cleanHTML(html);
+    cleanCache[ch.id] = { html: html, clean: clean };
+    return clean;
+  }
+
   /* Counting words means parsing a chapter's HTML, which is far too slow to
      repeat for every chapter on every keystroke. Each count is kept until
      that chapter's text actually changes. */
@@ -572,8 +657,7 @@
   };
 
   function sanitizeEditorHTML(html) {
-    var tmp = document.createElement('div');
-    tmp.innerHTML = html;
+    var tmp = inertBody(html);   // clipboard HTML is untrusted: never a live element
     tmp.querySelectorAll('script,style,meta,link,iframe,object,embed').forEach(function (el) { el.remove(); });
 
     Array.prototype.slice.call(tmp.querySelectorAll('*')).forEach(function (el) {
@@ -696,7 +780,7 @@
 
   function chapterMatchCount(ch, query) {
     var holder = document.createElement('div');
-    holder.innerHTML = ch.content || '';
+    holder.innerHTML = safeChapterHTML(ch);
     return findRanges(buildTextIndex(holder).text, query, findCase.checked, findWord.checked).length;
   }
 
@@ -796,7 +880,7 @@
   /* Replace inside a detached copy of a chapter that is not open. */
   function replaceAllInChapter(ch, query, replacement) {
     var holder = document.createElement('div');
-    holder.innerHTML = ch.content || '';
+    holder.innerHTML = safeChapterHTML(ch);
     var index = buildTextIndex(holder);
     var hits = findRanges(index.text, query, findCase.checked, findWord.checked);
     if (!hits.length) return 0;
@@ -1090,7 +1174,7 @@
     if (!ch) return;
     currentChapterId = id;
     chapterTitleInput.value = ch.title;
-    editor.innerHTML = ch.content || '';
+    editor.innerHTML = safeChapterHTML(ch);
     renumberNotes();
     renderNotesPanel();
     renderChapterList();
@@ -1490,7 +1574,7 @@
      target format uses to reference it. */
   function splitNotes(chapterHtml, startNum, markerFor) {
     var tmp = document.createElement('div');
-    tmp.innerHTML = chapterHtml || '';
+    tmp.innerHTML = cleanHTML(chapterHtml);
     var notes = [];
     noteMarkers(tmp).forEach(function (el) {
       var n = startNum + notes.length;
@@ -1579,7 +1663,7 @@
 
   function htmlToMarkdown(html) {
     var tmp = document.createElement('div');
-    tmp.innerHTML = html || '';
+    tmp.innerHTML = cleanHTML(html);   // imported HTML files arrive here as-is
 
     function walk(node) {
       var out = '';

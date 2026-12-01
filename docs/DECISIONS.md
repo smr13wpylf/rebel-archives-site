@@ -8,22 +8,54 @@ writes the next line of code.
 
 ## D-016 · Imported chapter HTML is data, never live markup — 2026-12-01
 
-**Decision.** Anything that reads chapter HTML from an imported file does so in
-an inert `DOMParser` document, and preview text is inserted with `textContent`.
-`countWordsInHTML()` was changed accordingly.
+**Decision.** Two independent layers, so that no single mistake lets a crafted
+backup run script or read the library:
 
-**Why.** Found by a test, not by inspection: `countWordsInHTML()` assigned
-chapter HTML to a live element's `innerHTML`, and `<img onerror=…>` runs even
-on an element that is never attached to the page. Merely *opening* the import
-dialog on a crafted file executed its script, which defeats D-012. Word counts
-were verified identical before and after.
+1. **`cleanHTML()` before any live element.** Every place that put stored or
+   imported chapter HTML into a live element now passes it through
+   `cleanHTML()` first: the editor, find and replace (which previously parsed
+   hostile markup across the *whole book*), HTML/Markdown/text export and
+   print, HTML-file import, and clipboard paste. It parses in an inert
+   `DOMParser` document and removes only what can execute: scripting and
+   embedding elements, the raw-text and foreign-content elements that
+   mutation-XSS tricks depend on, `on*` handlers, `srcdoc`, and `javascript:` /
+   `vbscript:` / non-image `data:` URLs (judged after browsers' own
+   whitespace and control-character stripping). It re-parses its own output
+   until stable, and degrades to plain text rather than return anything
+   unverified.
+2. **A Content-Security-Policy** in `index.html`: scripts from the app's own
+   files only (no inline script, no inline handlers, no `eval`), no plugins,
+   frames, `<base>` or form posts, and the page may only connect to its own
+   origin. This holds even if layer 1 were bypassed.
 
-**Known gap, not fixed here.** The editor still sets `editor.innerHTML` from
-stored chapter content, so opening a chapter that came from a crafted file
-runs it. In an app with no server this means script in the app's origin that can
-read the whole library and reach the network. Closing it (sanitising on load, or
-a Content-Security-Policy) changes how every chapter is rendered and needs its
-own milestone. See [STATUS.md](STATUS.md).
+**It does not rewrite legitimate content.** When nothing needs removing,
+`cleanHTML()` returns the very same string, so older chapters with `div`, `span`,
+links and styles are untouched; the editor's strict paste allowlist was
+deliberately *not* reused for stored chapters. Footnotes, annotations and
+embedded images are covered by tests that assert byte-identical storage.
+
+**Evidence.** `security.browser.js` pushes 29 hostile vectors through every
+render path. With layer 1 removed, markup reaches the editor in all 29 chapters
+and script runs in none (layer 2 held alone). With both removed, the page is
+hijacked. Both were demonstrated, not assumed.
+
+**Known limits, stated plainly.**
+- Remote images are still allowed (older chapters may reference them), so a
+  hostile file can make a request for a picture when its chapter is opened. That
+  reveals an IP address and that the chapter was opened, not library contents.
+- `style` attributes are kept, so a hostile chapter could restyle its own text.
+- Hostile chapters are *stored* as imported; they are cleaned when rendered. A
+  chapter is only rewritten if it is edited, or replaced across the book.
+- Chromium logs a console error for each inline handler its parser meets under
+  this policy, even in an inert document. That is the policy reporting, and a
+  hostile chapter announces itself that way.
+- Not verified over HTTPS with the service worker (only `file://` was
+  exercised): `worker-src`, `manifest-src` and `connect-src` are set to allow it,
+  but check it on the deployed origin before relying on it.
+
+**Convention.** Never add inline `<script>`, inline `onclick=` or similar to
+`index.html` or generated markup: the policy will refuse it. Test tooling must
+not inject scripts with `addScriptTag`; use `page.evaluate`.
 
 ---
 
@@ -62,7 +94,7 @@ never treated as a duplicate of another empty one.
 
 ---
 
-## D-014 · The library cannot be saved above ~127 MiB in Chromium — 2026-12-01
+## D-014 · PRIORITY ARCHITECTURAL ISSUE: the library cannot be saved above ~127 MiB in Chromium — 2026-12-01
 
 **Evidence (simulated: headless Chromium on Linux).** IndexedDB refuses a value
 larger than 133,169,152 bytes. A synthetic 121 MB library saved; 144 MB aborted
@@ -77,7 +109,10 @@ would exceed the limit, fails safely if the write is refused (nothing changes,
 and the message says why), and a test (`scale.browser.js`, scenario B) records
 the outcome.
 
-**Decision needed, deliberately not taken.** This is the evidence D-003 asked
+**Status: priority architectural issue, proposal written, not approved.** A
+phased migration is proposed in
+[STORAGE_MIGRATION_PROPOSAL.md](STORAGE_MIGRATION_PROPOSAL.md); nothing is
+implemented. **Decision needed, deliberately not taken.** This is the evidence D-003 asked
 for, in a different form than an iPad test. Options: (a) per-book storage
 records (a migration of irreplaceable data: needs approval and a recovery
 backup); (b) exact image deduplication, which may bring real libraries well

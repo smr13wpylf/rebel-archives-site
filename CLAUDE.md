@@ -65,9 +65,14 @@ behaviour is a regression, however much cleaner it reads.
   `sw.js`, the allowlist in `.github/workflows/pages.yml`, and any markup
   reference. The workflow copies whole `css/`, `js/` and `icons/` directories,
   so a new file inside one of those needs no workflow change.
-- Chapter HTML from an imported file is data: parse it with `DOMParser` and
-  insert text with `textContent`. Never assign it to a live element's
-  `innerHTML` (D-016).
+- Chapter HTML is data, possibly from someone else's file. Pass it through
+  `cleanHTML()` / `safeChapterHTML()` before it reaches a live element, parse
+  with `DOMParser`, insert text with `textContent`, and never assign raw chapter
+  HTML to `innerHTML` (D-016).
+- `index.html` carries a Content-Security-Policy: no inline `<script>`, no
+  inline `onclick=`/`onerror=`, no `eval`. Tests must not use `addScriptTag`.
+- The library is one IndexedDB value and Chromium refuses more than ~127 MiB of
+  it (D-014). Do not assume a library can grow without bound.
 
 ## Handling library content
 

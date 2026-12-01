@@ -24,8 +24,14 @@ async function start(options) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ acceptDownloads: true, viewport: options.viewport || { width: 1100, height: 900 } });
   const page = await ctx.newPage();
-  const t = { browser, page, errors: [], dialogs: [], dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-test-')) };
-  page.on('console', m => { if (m.type() === 'error') t.errors.push(m.text()); });
+  const t = { browser, page, errors: [], csp: [], dialogs: [], dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-test-')) };
+  // The page's Content-Security-Policy reports every inline handler its parser meets, even in an
+  // inert document where nothing runs. That is the policy working, not an app error, so it is
+  // kept apart: suites that expect it assert on t.csp, the rest never see it in t.errors.
+  page.on('console', m => {
+    if (/Content Security Policy/.test(m.text())) t.csp.push(m.text());
+    else if (m.type() === 'error') t.errors.push(m.text());
+  });
   page.on('pageerror', e => t.errors.push(String(e)));
   page.on('dialog', d => { t.dialogs.push(d.message()); d.accept(); });
 

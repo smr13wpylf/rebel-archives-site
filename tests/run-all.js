@@ -12,7 +12,8 @@ const suites = [
   ['browser', 'browser/smoke.browser.js'],
   ['browser', 'browser/import.browser.js'],
   ['browser', 'browser/merge.browser.js'],
-  ['browser', 'browser/restore.browser.js']
+  ['browser', 'browser/restore.browser.js'],
+  ['browser', 'browser/security.browser.js']
 ];
 if (scale) suites.push(['node', 'merge.scale.test.js'], ['browser', 'browser/scale.browser.js']);
 

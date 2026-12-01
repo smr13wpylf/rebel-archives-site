@@ -2,6 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<!-- Second line of defence against script hidden in imported chapter HTML (see D-016).
+     No inline script or inline event handler may run, nothing may be framed or
+     embedded, and the page may only talk to its own origin. Images stay open
+     because older chapters may reference remote pictures. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Rebel Archives — Writing Studio</title>
 <meta name="description" content="A personal, distraction-free book writing studio. Your manuscripts live in your browser.">
