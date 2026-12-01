@@ -6,6 +6,25 @@ writes the next line of code.
 
 ---
 
+## D-009 · User libraries are independent by design; backups are the transport — 2026-12-01
+
+**Decision.** Each installation keeps its own library, local to that browser and
+origin. There is no sync, no account and no server copy. Moving work between
+installations is done with backup files, and the Library Manager exists to make
+that safe.
+
+**Why.** It is what keeps the app free, private and offline-capable: nothing
+leaves the device unless the user exports it. The cost is that two
+installations drift apart, which is precisely the problem Phase 2 solves rather
+than a defect to engineer away.
+
+**Consequence.** Comparison and merge operate on *any two compatible backups*,
+not on a privileged pair of devices, and no library is the master by default.
+Storage locations are listed in
+[DATA_SCHEMA.md](DATA_SCHEMA.md#where-data-lives).
+
+---
+
 ## D-008 · Sources are read from the prose, not stored as a field — 2026-12-01
 
 **Decision.** Comparison finds sources by extracting links already present in

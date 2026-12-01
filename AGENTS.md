@@ -6,17 +6,21 @@ substance to [CLAUDE.md](CLAUDE.md); read that for the fuller version and
 
 ## Project
 
-A general-purpose, free, local-first book-writing PWA, published for anyone to
-use: vanilla HTML/CSS/JS, no build step, no server, no dependencies. Build every
-feature for any user and any compatible backup — never hardcode a particular
-person's titles, categories, projects, devices or library contents.
+A **general-purpose public application**: a free, local-first book-writing PWA
+anyone can install. Vanilla HTML/CSS/JS, no build step, no server, no
+dependencies.
+
+**Every user's library is private and independent** — local to one browser,
+with no sync and no server copy. Build every feature for any user and any two
+compatible backups; never hardcode a particular person's titles, categories,
+projects, devices or library contents. No library is the master by default.
 
 Storage is IndexedDB (`rebelArchives` → store `state` → key `db`), with a
 legacy `localStorage` key migrated on first load. Hosted on GitHub Pages.
 
 - `index.html` · `js/app.js` (app, one IIFE) · `js/compare.js` (pure, read-only
   comparison; requirable in Node) · `css/styles.css` · `sw.js` ·
-  `manifest.webmanifest` · `icons/` · `docs/`
+  `manifest.webmanifest` · `icons/` · `docs/` · `tests/`
 
 ## Hard constraints
 
@@ -45,9 +49,10 @@ legacy `localStorage` key migrated on first load. Hosted on GitHub Pages.
 
 ## Testing
 
-Synthetic libraries only — never real data. Drive the app in headless Chromium
+Synthetic libraries only — never real data. Run `node tests/compare.test.js`
+first (no dependencies). Drive the app in headless Chromium
 (`/opt/pw-browsers/chromium`, Playwright available) against
-`file:///…/index.html`.
+`file:///…/index.html` for UI checks.
 
 Always label results as **simulated** (headless Chromium on Linux) or **real
 device**. iPad and Safari behaviour cannot be determined from this container;

@@ -6,20 +6,29 @@ or writes library data.
 
 ## What this is
 
-A general-purpose, free, local-first book-writing app, published for anyone to
-use. Vanilla HTML, CSS and JavaScript — no framework, no build step, no server,
-no accounts. It is an offline-capable PWA hosted on GitHub Pages, and for every
-user it holds the only copy of work that matters.
+Writing Studio is a **general-purpose public application**: a free,
+local-first book-writing PWA that anyone can install and use. Vanilla HTML, CSS
+and JavaScript — no framework, no build step, no server, no accounts, no
+runtime dependencies. Hosted on GitHub Pages.
 
-Build every feature for any user and any compatible backup. Never hardcode a
-particular person's book titles, categories, projects, devices or library
-contents. Types, categories, tags, collections and statuses are user-defined;
-no library is the master by default.
+**Every user's library is private and independent.** It lives only in that
+browser's IndexedDB, on that device. There is no sync and no server copy, so
+for each user the app holds the only copy of work that matters, and two
+installations naturally drift apart. Backup files are the transport between
+them — which is what the Library Manager exists to make safe.
+
+So: build every feature for **any** user and **any** two compatible backups.
+Never hardcode a particular person's book titles, categories, projects, devices
+or library contents. Types, categories, tags, collections and statuses are
+user-defined. No library is the master by default — the user chooses the
+destination for any merge. Develop and test against synthetic fixtures only;
+no real library is available in development, by design.
 
 ```
 index.html           markup, toolbar, modals
 js/app.js            the application, one IIFE
 js/compare.js        read-only library comparison; pure, runs in Node too
+tests/               synthetic fixtures and engine tests (never published)
 css/styles.css       all styling, themed with CSS custom properties
 sw.js                service worker: network first, cache as offline fallback
 manifest.webmanifest PWA manifest
@@ -76,9 +85,12 @@ than asserting on functions in isolation — most bugs here have been UI and
 storage behaviour, not logic.
 
 ```bash
-# headless Chromium is available at /opt/pw-browsers/chromium
-node yourtest.js   # Playwright, pointed at file:///…/index.html
+node tests/compare.test.js   # engine suite, no dependencies — run this first
 ```
+
+Browser checks drive `file:///…/index.html` with Playwright against the
+Chromium at `/opt/pw-browsers/chromium`. They are not committed, because the
+app deliberately has no dependencies; write them in a scratch directory.
 
 State plainly whether a result came from real hardware or from headless
 Chromium. iPad and Safari behaviour **cannot** be established from a Linux
