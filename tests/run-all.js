@@ -16,6 +16,7 @@ const suites = [
   ['browser', 'browser/merge.browser.js'],
   ['browser', 'browser/restore.browser.js'],
   ['browser', 'browser/security.browser.js'],
+  ['browser', 'browser/editor-selection.browser.js'],
   ['browser', 'browser/storage-legacy.browser.js'],
   ['browser', 'browser/storage-v2.browser.js'],
   ['browser', 'browser/privacy.browser.js'],

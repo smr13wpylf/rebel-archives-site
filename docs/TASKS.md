@@ -6,26 +6,32 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 ---
 
-# NEXT — finish device validation, then decide S2
+# NEXT — owner verification on the iPad, then decide S2
 
-Run 1 (automatic benchmarks, both devices) passed: [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).
-Outstanding, in order:
+Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remains is
+**verification on real hardware and decisions**, in this order:
 
-1. **Re-run the check page (tool version 2)** at 91 and 156 MB on both devices, then
-   "Find the single-record limit" last; send `chrome://version` (or `edge://version`)
-   from the laptop. This settles why 170 MB was accepted and measures the original
-   storage's whole-library cost on the devices.
-2. **Manual application testing** (DEVICE_TESTING.md sections B and C): typing,
-   footnote, photo, kill the app, two tabs; then restore the 91 MB file and merge the
-   65 MB file through the app, on the iPad especially.
-3. **HTTPS**: open the deployed preview once and confirm the app and service worker
-   load under the Content-Security-Policy (D-016).
-4. **Only then** decide **S2** (migrating an existing library). It needs your explicit
-   approval and a good result from 1–3. **Do not start it before both.**
+1. **Confirm the footnote repair on the iPad**: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)
+   (a footnote lands at the tapped place; Cancel keeps the caret; the other tools act at
+   the caret; a heading on a paragraph with a note keeps it). Report anything that differs.
+2. **Re-run the device check page (tool v2) on the iPad** at 91 and 156 MB, then "Find
+   the single-record limit" last. The iPad's *original-storage* one-edit time is the
+   missing number for deciding priority there. (Laptop v2 results are in
+   [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).)
+3. **Manual application testing** (DEVICE_TESTING.md B and C): typing, photo, kill the
+   app, two tabs; then restore the 91 MB file and merge the 65 MB file through the app.
+4. **HTTPS**: open the deployed preview once and confirm the app and service worker load
+   under the Content-Security-Policy (D-016).
+5. **Only then** decide **S2** (migrating an existing library). Needs explicit approval
+   and a good result from 1-4. **Do not start it before both.**
 
-Re-weigh D-014's "priority" once step 1 is in. S4 stays a future milestone needing
-separate approval. S3 (lazy loading) is unblocked but waits on device memory data.
-Phase 3 (book metadata) can proceed; remember `sanitizeBook()`.
+Planning, not started: **S3 (lazy loading)** now has two motivations: iPad memory and
+the ~6× slower library reconstruction at start-up measured on the laptop. S4 (image
+deduplication) needs its own approval. Phase 3 (book metadata) can proceed; remember
+`sanitizeBook()`.
+
+Optional, not blocking: the exact cause of 170 MB single records being accepted on the
+owner's devices (D-014); rebuilding footnotes on Markdown/HTML import (D-019).
 
 ---
 
@@ -46,6 +52,7 @@ overwriting anything. No library is the master by default.
 - **2.2a Import modes, selective import, recovery** — **done**. Import dialog,
   recovery file confirmed by the person, atomic commit, 40 browser checks.
 - **Security fix (D-016)** — **done**. Imported HTML can no longer run script.
+- **Editor caret and footnotes (D-019)** — **done** in Chromium; iPad confirmation pending.
 - **Storage S0 + S1** — **done**, off by default (D-017). S2 and S4 gated.
 - **2.2b Merge and restore** — **done**. Chapter-level merge with previews and
   repeatability, restore behind four gates, 198 quick checks plus the 156 MB

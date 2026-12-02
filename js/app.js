@@ -517,6 +517,71 @@
     });
   }
 
+  /* ---------------- The caret, kept safe ----------------
+     Anything that moves focus out of the editor (the note dialog, the paragraph
+     dropdown, a photo picker, a tap on a touch screen) can leave the selection
+     somewhere else, and focusing a contenteditable that has none puts the caret
+     at the very start of the chapter. That is how every footnote used to end up
+     at the top. So the last place the person had the caret inside the editor is
+     remembered, and every tool puts it back before it acts. A Range stays valid
+     however focus moves, which a live selection does not. */
+
+  var savedRange = null;
+
+  function rangeIsInEditor(r) {
+    return !!r && editor.contains(r.startContainer) && editor.contains(r.endContainer);
+  }
+
+  function rememberSelection() {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    var r = sel.getRangeAt(0);
+    if (rangeIsInEditor(r)) savedRange = r.cloneRange();
+  }
+
+  function rememberedRange() {
+    return rangeIsInEditor(savedRange) ? savedRange.cloneRange() : null;
+  }
+
+  /* Focus the editor and put the caret back. preventScroll: focusing must not
+     jump a long chapter to the top. Returns false if there was nothing to restore. */
+  function restoreSelection() {
+    // If the editor still has the live selection it is the freshest truth; selectionchange is
+    // asynchronous, so what was remembered may be one move behind.
+    if (document.activeElement === editor) rememberSelection();
+    var r = rememberedRange();
+    editor.focus({ preventScroll: true });
+    if (!r) return false;
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    return true;
+  }
+
+  /* With no remembered caret (a chapter just opened, nothing clicked yet) the
+     sensible place for a tool to act is the end of the text, inside the last
+     paragraph, never the top. */
+  function endOfChapterRange() {
+    var r = document.createRange();
+    var last = editor.lastElementChild;
+    if (last && /^(P|H1|H2|H3|BLOCKQUOTE|LI|DIV)$/.test(last.tagName)) r.selectNodeContents(last);
+    else r.selectNodeContents(editor);
+    r.collapse(false);
+    return r;
+  }
+
+  /* A caret sitting directly in the editor, between blocks, would put a marker
+     outside any paragraph. Move it into the end of the block before it, or the
+     start of the one after. */
+  function intoNearestBlock(r) {
+    if (r.startContainer !== editor) return r;
+    var before = editor.childNodes[r.startOffset - 1], after = editor.childNodes[r.startOffset];
+    var out = document.createRange();
+    if (before && before.nodeType === 1) { out.selectNodeContents(before); out.collapse(false); return out; }
+    if (after && after.nodeType === 1) { out.selectNodeContents(after); out.collapse(true); return out; }
+    return r;
+  }
+
   /* ---------------- Notes (footnotes / endnotes) ----------------
      A note is a superscript marker carrying its own text, so the note can
      never drift away from the sentence it belongs to: cut, paste, reorder
@@ -567,7 +632,7 @@
   function closeNoteEditor() {
     noteModal.hidden = true;
     noteSession = null;
-    editor.focus();
+    restoreSelection();   // cancelling must leave the caret where it was
   }
 
   function saveNoteEditor() {
@@ -599,28 +664,31 @@
 
   function insertNote() {
     if (!noteModal.hidden) return;
+    rememberSelection();                    // before the dialog takes focus
+    var where = rememberedRange();          // a copy: the dialog cannot disturb it
     openNoteEditor({
       title: 'New note',
       text: '',
-      onSave: placeNote
+      onSave: function (text) { placeNote(text, where); }
     });
   }
 
-  function placeNote(text) {
-    editor.focus();
-    var sel = window.getSelection();
+  /* Inserts at the caret the person had when they asked for the note, not at
+     whatever the selection has become since. The DOM is changed first, through
+     the Range, so nothing depends on where focus has wandered. */
+  function placeNote(text, where) {
     var marker = makeMarker(text);
-    if (sel && sel.rangeCount && editor.contains(sel.anchorNode)) {
-      var range = sel.getRangeAt(0);
-      range.collapse(false); // notes attach after the selection, like a citation
-      range.insertNode(marker);
-      range.setStartAfter(marker);
-      range.collapse(true);
-      sel.removeAllRanges();
-      sel.addRange(range);
-    } else {
-      editor.appendChild(marker);
-    }
+    var range = rangeIsInEditor(where) ? where : endOfChapterRange();
+    range.collapse(false);                   // notes attach after the selection, like a citation
+    range = intoNearestBlock(range);
+    range.insertNode(marker);
+    range.setStartAfter(marker);
+    range.collapse(true);
+    editor.focus({ preventScroll: true });
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);                     // caret just after the marker, ready to keep typing
+    savedRange = range.cloneRange();
     afterNoteChange();
   }
 
@@ -977,7 +1045,7 @@
     findBar.hidden = true;
     findHits = [];
     findAt = -1;
-    editor.focus();
+    restoreSelection();   // back to where the caret was, not the top
   }
 
   $('#btn-find').addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -1090,11 +1158,20 @@
     });
   }
 
+  // For tools that act after a delay (a photo picker): back to the remembered caret, or the end of the chapter.
+  function placeCaretForInsert() {
+    if (restoreSelection()) return;
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(endOfChapterRange());
+  }
+
   function insertImage() {
+    rememberSelection();
     pickImage().then(function (file) {
       if (!file) return;
       return readImageFile(file, 1400, 1400, 0.85).then(function (dataUrl) {
-        editor.focus();
+        placeCaretForInsert();
         document.execCommand('insertHTML', false, '<img src="' + dataUrl + '" alt="">');
         scheduleSave();
         updateCounters();
@@ -1203,8 +1280,12 @@
     var ch = getChapter(book, id);
     if (!ch) return;
     currentChapterId = id;
+    savedRange = null;     // a caret from the previous chapter means nothing here
     chapterTitleInput.value = ch.title;
     editor.innerHTML = safeChapterHTML(ch);
+    // Replacing the text leaves a phantom caret at offset 0; that is not a place the person chose.
+    var open = window.getSelection();
+    if (open && open.rangeCount && editor.contains(open.anchorNode)) open.removeAllRanges();
     renumberNotes();
     renderNotesPanel();
     renderChapterList();
@@ -1339,8 +1420,11 @@
   /* ---------------- Formatting toolbar ---------------- */
 
   function exec(cmd, value) {
-    editor.focus();
-    document.execCommand(cmd, false, value || null);
+    restoreSelection();
+    // No value means no argument. Passing null becomes the text "null": a scene break
+    // used to be written as <hr id="null">.
+    if (value === undefined) document.execCommand(cmd, false);
+    else document.execCommand(cmd, false, value);
     scheduleSave();
     refreshToolbarState();
   }
@@ -1350,8 +1434,48 @@
     btn.addEventListener('click', function () { exec(btn.dataset.cmd); });
   });
 
+  /* The browser's own paragraph-style command mishandles a paragraph that holds a
+     footnote marker (an uneditable inline element): it splits the paragraph and
+     leaves the marker outside, as <p><h2>…</h2><sup>…</sup>…</p>. For exactly those
+     paragraphs the element is swapped by hand, every child moved across untouched,
+     so notes keep their place. Anything else still goes through the browser. */
+  var SWAPPABLE = /^(P|H1|H2|H3|BLOCKQUOTE|DIV)$/;
+
+  function blocksInRange(range) {
+    return Array.prototype.filter.call(editor.children, function (b) { return range.intersectsNode(b); });
+  }
+
+  function setBlockStyle(tag) {
+    restoreSelection();
+    var sel = window.getSelection();
+    var range = sel.rangeCount ? sel.getRangeAt(0) : null;
+    var blocks = range ? blocksInRange(range) : [];
+    var manual = blocks.length && blocks.every(function (b) { return SWAPPABLE.test(b.tagName); }) &&
+      blocks.some(function (b) { return b.querySelector('sup.note-ref'); });
+    if (!manual) { exec('formatBlock', '<' + tag + '>'); return; }
+
+    var start = { node: range.startContainer, offset: range.startOffset };
+    var end = { node: range.endContainer, offset: range.endOffset };
+    blocks.forEach(function (old) {
+      var fresh = document.createElement(tag);
+      while (old.firstChild) fresh.appendChild(old.firstChild);
+      editor.replaceChild(fresh, old);
+      // A boundary that sat on the old element itself moves to the new one.
+      if (start.node === old) start.node = fresh;
+      if (end.node === old) end.node = fresh;
+    });
+    var after = document.createRange();
+    after.setStart(start.node, start.offset);
+    after.setEnd(end.node, end.offset);
+    sel.removeAllRanges();
+    sel.addRange(after);
+    savedRange = after.cloneRange();
+    scheduleSave();
+    refreshToolbarState();
+  }
+
   blockSelect.addEventListener('change', function () {
-    exec('formatBlock', '<' + blockSelect.value + '>');
+    setBlockStyle(blockSelect.value);
   });
 
   $('#btn-note').addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -1389,7 +1513,17 @@
   }
 
   document.addEventListener('selectionchange', function () {
-    if (document.activeElement === editor) refreshToolbarState();
+    if (document.activeElement === editor) { rememberSelection(); refreshToolbarState(); }
+  });
+
+  // Leaving the editor: record the caret in the same instant, not when selectionchange gets round to it.
+  editor.addEventListener('blur', rememberSelection);
+
+  // On a touch screen the first sign of a toolbar tap is a touch or pointer event, before any blur.
+  ['pointerdown', 'touchstart', 'mousedown'].forEach(function (type) {
+    $('.toolbar') && $('.toolbar').addEventListener(type, function () {
+      if (document.activeElement === editor) rememberSelection();
+    }, { capture: true, passive: true });
   });
 
   /* ---------------- Editor events ---------------- */
@@ -1487,7 +1621,7 @@
     if (imageFile) {
       e.preventDefault();
       readImageFile(imageFile, 1400, 1400, 0.85).then(function (dataUrl) {
-        editor.focus();
+        placeCaretForInsert();
         document.execCommand('insertHTML', false, '<img src="' + dataUrl + '" alt="">');
         scheduleSave();
         updateCounters();
@@ -1566,7 +1700,7 @@
     if (e.key === 'Escape' && !findBar.hidden) { closeFind(); return; }
     if (e.key === 'Escape' && document.body.classList.contains('focus-mode')) setFocusMode(false);
     else if (e.key === 'Escape' && viewEditor.classList.contains('sidebar-open')) closeSidebar();
-    if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'd') {
+    if ((e.ctrlKey || e.metaKey) && e.altKey && (e.key.toLowerCase() === 'd' || e.code === 'KeyD')) {
       e.preventDefault();
       if (!viewEditor.hidden) insertNote();
       return;

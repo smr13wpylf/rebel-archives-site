@@ -65,6 +65,64 @@ laptop at every size, and its reload and 156 MB edit time grew steeply at the to
 size (reload 122 → 624 ms, edit 7 → 113 ms between 91 and 156 MB). One run per size
 on two unlike machines cannot say why, or whether it is noise.
 
+## Run 2 — device check v2, Windows laptop, 2026-12-02
+
+**Provenance.** Owner-reported; tool version 2 (reads records back, times the original
+storage's whole-library shape). Windows laptop only. **No iPad v2 numbers yet.** One run
+per size.
+
+| Library | Original: first save | New: first save | Original: reload | New: reload | Original: one edit | New: one edit |
+| --- | --- | --- | --- | --- | --- | --- |
+| 91.1 MB | 727 ms | 1248 ms | 106 ms | 643 ms | **904 ms** | **11 ms** |
+| 156.4 MB | 1138 ms | 1884 ms | 180 ms | 1176 ms | **1358 ms** | **23 ms** |
+
+All safety checks passed. The 170 MB single-record probe saved in 309 ms and was read
+back in full in 306 ms. **The original storage saved the complete 156.4 MB library** on
+this laptop.
+
+What it shows, in plain terms:
+
+- **Everyday writing is where the new storage wins, by a lot.** One edit costs
+  11 ms instead of 904 ms at 91 MB (about 82×), and 23 ms instead of 1358 ms at
+  156 MB (about 59×). The original storage rewrites the entire library on every
+  autosave, so on this laptop typing in a 91 MB library triggers a ~0.9 s write each
+  time the editor saves.
+- **The single-record ceiling is not what separates them on this machine.** The
+  original storage works at 156 MB here, and a 170 MB record is accepted and read back
+  intact. The ceiling remains a hazard on builds that behave like the Linux Chromium
+  (see below), not on this laptop.
+- **The new storage is slower to load and to do a first save.** Reconstructing the
+  library from records takes about 6× longer (643 vs 106 ms; 1176 vs 180 ms), and the
+  first full save about 1.7× longer. These are one-off costs at start-up and import,
+  against a per-edit saving.
+
+**Owner's conclusion, recorded:** these results justify keeping the new architecture a
+priority on the grounds of **everyday writing performance**, independent of the
+single-record ceiling. [D-014](DECISIONS.md) is amended to say so.
+
+**Performance consideration carried to S3 (lazy loading).** The slower
+full-library reconstruction is the cost of joining every book and chapter record into
+one in-memory library at start. S3 (load book and chapter titles first, chapter text
+on demand, using stored lengths and fingerprints) removes most of that work from
+start-up as well as reducing memory. It also bears on S1 and any S2 migration: a
+migration must reconstruct the whole library to verify it, so its duration at 156 MB
+should be measured on the iPad before S2 is considered.
+
+**Not established:** the iPad's original-storage numbers (the cost of one edit there is
+the figure that matters most and is unmeasured); the effect of continuous typing, where
+autosaves queue behind slow whole-library writes; and one run per size is not a
+distribution.
+
+## Manual iPad finding — footnotes landed at the top of the chapter
+
+Found during manual iPad testing (not by the automatic checks): **a new footnote was
+always inserted at the beginning of the chapter, wherever the cursor was.** Reproduced
+and repaired; see [STATUS.md](STATUS.md) and [D-019](DECISIONS.md). It also
+reproduced in desktop Chromium, so it was not a Safari-only bug. The repair is tested
+in Chromium, including an emulation of WebKit's behaviour, and in emulated Chromium
+touch. **It has not yet been confirmed on the iPad.** The steps are in
+[DEVICE_TESTING.md](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad).
+
 ## Investigation: 133 MB refused here, 170 MB accepted there
 
 Earlier measurement ([D-014](DECISIONS.md)): in Playwright's Chromium on Linux a

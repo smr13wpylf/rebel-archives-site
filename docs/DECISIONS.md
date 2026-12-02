@@ -6,6 +6,52 @@ writes the next line of code.
 
 ---
 
+## D-019 · The editor remembers the caret, and every tool puts it back — 2026-12-02
+
+**Bug (found on iPad).** A new footnote was always inserted at the start of the
+chapter. Reproduced in desktop Chromium as well. **Cause:** the note dialog's textarea
+takes focus, so the editor's selection is lost; on save the app called
+`editor.focus()`, which puts the caret at position 0 of a contenteditable that has no
+selection, and inserted "at the selection".
+
+**Decision.** `rememberSelection()` records the last caret or selection inside the
+editor (on selection changes, **synchronously on blur**, and at the first touch,
+pointer or mouse event on the toolbar). `restoreSelection()` focuses the editor
+*without scrolling* and puts that range back; every tool that acts on the editor
+(formatting buttons, the paragraph dropdown, scene break, photo insert and paste,
+closing find, the note dialog's Cancel) calls it first. Footnotes are inserted
+through a Range copied **before** the dialog opens, so nothing depends on where
+focus wanders. With no caret (a chapter just opened) tools act at the **end** of the
+text, never the top; a caret from another chapter is never reused, and opening a
+chapter clears the phantom caret the DOM swap leaves behind.
+
+**Also fixed, found while testing.**
+- A race: `selectionchange` is asynchronous, so the remembered caret could be one move
+  behind when focus left the editor quickly.
+- **Paragraph style on a paragraph holding a footnote** (pre-existing; identical on the
+  old code): the browser's `formatBlock` split the paragraph into `<p><h2>…</h2><sup>…`
+  and left the marker outside. Such paragraphs are now converted by swapping the
+  element and moving every child across. Everything else still uses the browser.
+- A scene break was written as `<hr id="null">` (a `null` passed as the command
+  argument). Existing chapters keep the stray attribute; it is harmless.
+- Ctrl/Cmd+Option+D would not have worked on a Mac, where Option+D types "∂" so `e.key`
+  is not `d`; it now also checks `e.code`. Verified with a simulated key event, not on a Mac.
+
+**Undo.** A note is inserted through a Range, which the browser's undo does not track:
+Ctrl+Z after adding a note does not remove it (tested). Unchanged from before.
+
+**Hyperlinks.** There is no hyperlink tool in the editor, so there was nothing to repair.
+
+**Footnotes and portability.** Footnotes survive saving, reloading, HTML/Markdown/text
+export (markers and the note list, in order) and a **JSON backup** import. **Markdown,
+HTML and text *import* have never rebuilt footnotes** (tested: an exported Markdown
+file imports with 0 footnote markers). Only a JSON backup carries them. Not changed.
+
+**Not verified.** Safari/iPad. Chromium is exercised natively, with WebKit's
+focus-resets-the-caret behaviour emulated, and with emulated touch.
+
+---
+
 ## D-018 · Remote images in imported content are not fetched — 2026-12-01
 
 **Decision.** The page's Content-Security-Policy allows images only from
@@ -169,6 +215,15 @@ never treated as a duplicate of another empty one.
 ---
 
 ## D-014 · PRIORITY ARCHITECTURAL ISSUE: a library cannot be saved above ~127 MiB in some Chromium builds — 2026-12-01
+
+**Re-weighed 2026-12-02 (owner, after device check v2).** The new storage remains a
+priority, but on a different ground: **everyday writing performance**, not the
+ceiling. On the owner's laptop one edit costs 11 ms in the new storage against 904 ms
+in the original at 91 MB (23 ms against 1358 ms at 156 MB), because the original
+rewrites the whole library on every save; the original storage also saved 156.4 MB
+there. The cost is a slower start: reconstructing the library takes about 6× longer
+(carried to S3). Laptop only; no iPad v2 numbers yet. See
+[DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).
 
 **Amended 2026-12-02: this is not a limit of every browser.** It was measured in
 one build only (Playwright's Chromium 158.0.8127.36 on Linux, in every launch mode

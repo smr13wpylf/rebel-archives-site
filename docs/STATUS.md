@@ -4,7 +4,38 @@
 **Updated:** 2026-12-02 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v21.
+the previously approved version. `CACHE_VERSION` is v23.
+
+## Start here (for a fresh session)
+
+**What this is:** Rebel Archives Writing Studio, a free local-first writing PWA. Read
+[CLAUDE.md](../CLAUDE.md) first (rules, conventions, how to test), then
+[DATA_SCHEMA.md](DATA_SCHEMA.md) before touching library data.
+
+**State.** Branch `claude/library-manager`, draft PR #6, **not deployed, `main` untouched.**
+Built and tested: Library Manager (compare, import modes, merge, restore), the
+imported-HTML security fix and remote-image block, the storage seam (S0) and the
+separate-record storage (S1, **off by default**, `?storage=v2`), device-testing tooling,
+and the footnote/caret repair (below). `node tests/run-all.js` (see CLAUDE.md for the
+Playwright path) passes **14 suites**; `--scale` adds the 156 MB suites.
+
+**Hard gates, do not cross without the owner:**
+- **S2** (migrating an existing library to the new storage): needs explicit approval *and*
+  a good real-device result. **Not started.**
+- **S4** (image deduplication): separate approval.
+- Never deploy to `main`; never put real library data in the repo or container.
+
+**Open work, in order** (details in [TASKS.md](TASKS.md)):
+1. Owner: confirm the footnote repair on the iPad ([DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)).
+2. Owner: re-run the device check page (tool v2) **on the iPad** at 91 and 156 MB; the
+   iPad's original-storage edit time is the missing number.
+3. Owner: manual app testing, large restore + merge on a device, HTTPS + service worker.
+4. Then decide S2, and plan S3 (lazy loading), whose motivation now includes the slower
+   start-up of the new storage.
+
+**Where evidence lives:** [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md) (real hardware,
+owner-reported), [DECISIONS.md](DECISIONS.md) (D-014 to D-019 are the recent ones),
+[STORAGE_MIGRATION_PROPOSAL.md](STORAGE_MIGRATION_PROPOSAL.md).
 
 ## Done
 
@@ -60,6 +91,19 @@ moved.** A badge shows when it is in use.
 
 **Privacy — remote images in imported content are no longer fetched** ([D-018](DECISIONS.md)).
 Embedded pictures are untouched and original addresses stay in the stored text.
+
+**Editor — footnotes and the caret** ([D-019](DECISIONS.md)). Found on iPad: a new
+footnote always landed at the start of the chapter. Reproduced in desktop Chromium too.
+Cause: the note dialog's textarea took focus, and `editor.focus()` afterwards put the
+caret at position 0. The editor now remembers the caret (including synchronously on blur
+and at the first toolbar touch) and every tool restores it; footnotes insert through a
+Range captured before the dialog opens. Also fixed: a race where the remembered caret
+could be one move behind; **a paragraph style applied to a paragraph holding a footnote
+split the paragraph** (pre-existing); scene breaks written as `<hr id="null">`; the
+Ctrl/Cmd+Option+D shortcut on a Mac. There is no hyperlink tool, so nothing to repair
+there. Tested in Chromium (native, WebKit's caret-reset emulated, touch emulated); **not
+yet confirmed on the iPad.** Footnotes round-trip through save, reload, HTML/Markdown/text
+export and a JSON backup; **Markdown/HTML/text import has never rebuilt footnotes.**
 
 **Device testing** is set up: `tests/device/` (an isolated server, a synthetic check
 page that runs on iPad Safari, sample-file generator) and
@@ -121,6 +165,7 @@ library data. Run everything with `node tests/run-all.js` (see
 | Merge engine (incl. randomised no-loss and repeat checks; 3,000-pair stress run once) | 63 passed |
 | Browser: smoke, import, merge, restore | 5 + 36 + 34 + 22 passed |
 | Browser: security (29 hostile vectors × every render path; legitimate content unchanged) | 64 passed |
+| Browser: editor caret, footnotes and toolbar tools (30 of 44 fail on the pre-repair code) | 44 passed |
 | Record layout (split / join / diff, 2,000-step simulation, mutation-checked) | 68 passed |
 | Browser: original storage unchanged | 8 passed |
 | Browser: new storage (off by default, byte-identical backup, minimal writes, aborts, retry, kill, quota, two tabs, stale builds, newer format) | 40 passed |
@@ -141,18 +186,16 @@ anything on iPad or Safari.
 
 ## Blockers and decisions needed
 
-**1 · PRIORITY ARCHITECTURAL ISSUE (to be re-weighed): a library cannot exceed
-~127 MiB in *some* Chromium builds** ([D-014](DECISIONS.md)). Not universal: the
-owner's laptop and iPad saved 170 MB single records. It remains a real hazard for
-any user on a build that behaves like the Linux one, and the case for the new
-storage also rests on write cost (every save of the original storage rewrites the
-whole library), which tool version 2 now measures on a device. Whether this stays
-"priority" is the owner's call once those numbers are in. The new storage (S1)
-has no such ceiling and saves the 156 MB case, but it is off by default,
-only for a library that starts there, and **one-way** ([D-017](DECISIONS.md)).
-Existing libraries (S2) wait for your explicit approval and a successful
-iPad run of [DEVICE_TESTING.md](DEVICE_TESTING.md). Proposal:
-[STORAGE_MIGRATION_PROPOSAL.md](STORAGE_MIGRATION_PROPOSAL.md).
+**1 · PRIORITY ARCHITECTURAL ISSUE: write cost, and (in some builds) a single-record
+ceiling** ([D-014](DECISIONS.md)). Re-weighed by the owner on device-check-v2 data: on
+the owner's laptop one edit costs **11 ms in the new storage against 904 ms in the
+original at 91 MB** (23 ms against 1358 ms at 156 MB), because every save of the
+original rewrites the whole library. The ceiling itself is not universal (the owner's
+devices saved 170 MB records; one Linux Chromium build refuses above ~127 MiB). Cost of
+the new storage: library reconstruction ~6× slower at start, first save ~1.7× slower
+(S3). The new storage is off by default, only for a library that starts there, and
+**one-way** ([D-017](DECISIONS.md)). Existing libraries (S2) wait for explicit approval
+and a good iPad run. [Proposal](STORAGE_MIGRATION_PROPOSAL.md).
 
 **2 · No real-device testing is possible from the development container.**
 iPad Safari, the installed Home Screen app, Safari's own limits (the ceiling in
@@ -166,7 +209,12 @@ untested.
 
 - Hostile chapters are stored as imported and cleaned when rendered (D-016); they
   are rewritten only if edited or replaced across the book. Remote images are
-  still allowed, so a hostile file can cause a picture request on open.
+  blocked by the page policy (D-018); an HTML *export* has no policy, so opening one
+  fetches any remote pictures it names.
+- **Footnotes do not survive Markdown, HTML or text *import*** (only a JSON backup
+  carries them), and the footnote repair is unverified on Safari/iPad (D-019).
+- Notes are inserted with `Range.insertNode`, which the browser's own undo does not
+  track: undo after adding a note does not remove it.
 - Chromium logs a console error per inline handler it parses under the policy,
   even in an inert document.
 - `sanitizeBook()` is a field whitelist: a new schema field is silently dropped

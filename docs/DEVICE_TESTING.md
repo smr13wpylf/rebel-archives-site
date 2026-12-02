@@ -64,6 +64,33 @@ On a **fresh** address (a different port, e.g. `node tests/device/serve.js 8081`
 - [ ] Type in a chapter: it saves quickly.
 - [ ] Settings → Safari → Advanced → Website Data (or the Home Screen app's storage): note the space this origin uses.
 
+## E. Footnotes and the toolbar, on the iPad
+
+The footnote repair (D-019) is tested in Chromium only. These steps confirm it on the
+real thing. Any address works, new storage on or off; use a synthetic book.
+
+1. Type three paragraphs. Tap in the **middle of a sentence** in paragraph 2. Tap the
+   `a¹` button, type a note, tap **Save**. **Expected:** the marker is exactly where you
+   tapped, not at the top of the chapter, and the keyboard returns with the caret just
+   after it. (This was the bug.)
+2. Long-press to **select a word**, tap `a¹`, save. **Expected:** the marker is just
+   after the selected word.
+3. Add a note **between two existing notes**. **Expected:** it takes the right number
+   and the later ones renumber; the notes list under the page is in reading order.
+4. Tap `a¹` then **Cancel**. **Expected:** the caret is where it was; keep typing there.
+5. With a hardware keyboard: **Cmd+Option+D** (or Ctrl+Option+D). Note any system
+   shortcut that steals it.
+6. Same caret test for the other tools: select words and tap **B**; put the caret in
+   paragraph 3 and change the **paragraph style dropdown** (it must change paragraph 3,
+   not 1); tap the **scene-break** button mid-paragraph; insert a **photo** mid-paragraph
+   (Photo Library sheet opens and closes). **Expected:** each acts at the caret.
+7. **A paragraph that already has a note:** change its style to a heading and back.
+   **Expected:** the note stays inside it and the paragraph does not split.
+8. Reload the page, **Backup all**, then **Import** that file as a copy. **Expected:**
+   the notes are in the same places with the same numbers.
+
+Anything different from "Expected" is a result: note the step, the iPad and iOS version.
+
 ## D. If something goes wrong
 
 - The app and the check page never delete anything outside their own origin.

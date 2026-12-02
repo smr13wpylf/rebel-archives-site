@@ -79,6 +79,7 @@ behaviour is a regression, however much cleaner it reads.
   such limit but is experimental, off by default, **one-way**, and must never be
   used to migrate an existing library without the owner's explicit approval and a
   real-device test (D-017). It never touches the original database.
+- Any tool that changes the editor must call `restoreSelection()` first (and insert through a Range captured *before* any dialog or picker opens), never `editor.focus()` alone: focusing a contenteditable with no selection puts the caret at the start of the chapter (D-019).
 - Images in chapters must be embedded (`data:`): the policy refuses remote ones
   (D-018).
 
