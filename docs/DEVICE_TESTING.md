@@ -64,6 +64,21 @@ On a **fresh** address (a different port, e.g. `node tests/device/serve.js 8081`
 - [ ] Type in a chapter: it saves quickly.
 - [ ] Settings → Safari → Advanced → Website Data (or the Home Screen app's storage): note the space this origin uses.
 
+## F. Bulk import on the iPad
+
+1. Make four small files on the iPad (Notes, or any editor) or copy some Markdown/text files
+   into the Files app: `chapter1.txt`, `chapter2.md`, `chapter10.md`, and one `.html`.
+2. In the app tap **Import**. In the Files picker **select all four** (tap *Select*, then
+   each file). **Expected:** the dialog says "4 books found in 4 files".
+3. Add a `.json` backup to the selection. **Expected:** it appears under "not imported" with
+   its reason; the four books are still offered.
+4. Tap **Download recovery file**, tick the box, **Import 4 books**. **Expected:** four new
+   books, in the order chapter1, chapter2, chapter10, then the HTML one; each split into
+   chapters on its headings; nothing existing changed.
+5. Try **Import selected books** and tick only one.
+
+Report anything that differs, and whether the Files picker let you select several at once.
+
 ## E0. Find the footnote cause with diagnostics
 
 Repair 1 failed on the iPad; repair 2 is unverified. This records what the iPad does so

@@ -4,7 +4,7 @@
 **Updated:** 2026-12-02 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v24.
+the previously approved version. `CACHE_VERSION` is v25.
 
 ## Start here (for a fresh session)
 
@@ -19,7 +19,7 @@ separate-record storage (S1, **off by default**, `?storage=v2`), device-testing 
 **The footnote/caret bug is fixed for a collapsed caret on the iPad (repair 2, Run 3);
 selected-word insertion and the other editor checks are still to confirm there.**
 `node tests/run-all.js` (see CLAUDE.md for the
-Playwright path) passes **15 suites** (Chromium only); `--scale` adds the 156 MB suites.
+Playwright path) passes **16 suites** (Chromium only); `--scale` adds the 156 MB suites.
 
 **Hard gates, do not cross without the owner:**
 - **S2** (migrating an existing library to the new storage): needs explicit approval *and*
@@ -52,6 +52,15 @@ README corrected to IndexedDB, documentation set, app measured at 91 MB.
 Import as copies (default) or selected books. A recovery file in the "Backup
 all" format must be downloaded *and* confirmed saved by the person
 ([D-013](DECISIONS.md)); the write is atomic.
+
+**Bulk import (Markdown / text / HTML).** Pick several files at once in **Import**; each
+becomes its own new book, split into chapters on its headings exactly as a single file is,
+in natural file-name order (chapter2 before chapter10). Files that cannot be imported
+(empty, a backup `.json`, not a text file, unreadable) are listed with the reason, never
+silently dropped. It reuses the import dialog, so the preview, the recovery file, the atomic
+write, the "pick which books" choice and the size warning all apply; a single file is
+untouched. 26 Chromium checks; **not yet tried on the iPad** (multi-select in the Files app).
+Backups are still imported one at a time (merge/restore need a decision per file).
 
 **Phase 2.2b — merge and restore.** `js/merge.js` plus modes in the same dialog.
 

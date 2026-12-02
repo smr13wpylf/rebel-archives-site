@@ -17,6 +17,7 @@ Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remain
    Cancel, the hardware shortcut, the other tools, a heading on a paragraph with a note, and
    reload / Backup all / Import. If anything misbehaves, turn on `?diag=1` (§E0) and send the
    saved log with where you tapped and where the result landed.
+1b. **Try bulk import on the iPad**: [DEVICE_TESTING.md §F](DEVICE_TESTING.md#f-bulk-import-on-the-ipad) (multi-select in the Files app is the part only the device can show).
 2. **Re-run the device check page (tool v2) on the iPad** at 91 and 156 MB, then "Find
    the single-record limit" last. The iPad's *original-storage* one-edit time is the
    missing number for deciding priority there. (Laptop v2 results are in

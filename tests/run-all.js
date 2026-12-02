@@ -13,6 +13,7 @@ const suites = [
   ['node', 'device/serve.test.js'],
   ['browser', 'browser/smoke.browser.js'],
   ['browser', 'browser/import.browser.js'],
+  ['browser', 'browser/bulk-import.browser.js'],
   ['browser', 'browser/merge.browser.js'],
   ['browser', 'browser/restore.browser.js'],
   ['browser', 'browser/security.browser.js'],

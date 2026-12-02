@@ -2216,9 +2216,65 @@
     return sanitizeBook({ title: bookTitle, chapters: chapters }, 0);
   }
 
+  /* ---- Bulk import: several Markdown / text / HTML files at once ----
+     Each becomes its own new book, split into chapters exactly as a single file
+     is. It reuses the import dialog, so the preview, the recovery file, the
+     atomic write and the "pick which books" choice all apply. Backups are not
+     handled here: merging or restoring needs a decision per file. */
+
+  function stripBOM(text) { return text.charCodeAt(0) === 65279 ? text.slice(1) : text; }
+
+  function naturalByName(a, b) {   // chapter2 before chapter10
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  }
+
+  function importMany(files) {
+    files = files.slice().sort(naturalByName);
+    var good = [], skipped = [], index = 0;
+
+    function skip(file, why) { skipped.push({ name: file.name, reason: why }); }
+
+    function finish() {
+      if (!good.length) {
+        alert('Nothing could be imported from these ' + files.length + ' files.\n\n' +
+          skipped.slice(0, 12).map(function (x) { return '• ' + x.name + ': ' + x.reason; }).join('\n') +
+          (skipped.length > 12 ? '\n…and ' + (skipped.length - 12) + ' more' : ''));
+        return;
+      }
+      // Every book was built while the library was the same size, so they would all share one spine colour.
+      good.forEach(function (b, n) { b.spine = SPINE_COLORS[(db.books.length + n) % SPINE_COLORS.length]; });
+      openImportDialog(files.length + ' files', good, null, skipped);
+    }
+
+    function next() {
+      if (index >= files.length) { finish(); return; }
+      var file = files[index++];
+      var isBackup = /\.json$/i.test(file.name) || file.type === 'application/json';
+      var isText = /\.(md|markdown|txt|text|html?)$/i.test(file.name) || /^text\//.test(file.type);
+      if (isBackup) { skip(file, 'a backup file. Import backups one at a time, because merging or restoring needs a choice.'); next(); return; }
+      if (!isText) { skip(file, 'not a Markdown, text or HTML file.'); next(); return; }
+
+      var reader = new FileReader();
+      reader.onerror = function () { skip(file, 'could not be read. Try copying it into the Files app first.'); next(); };
+      reader.onload = function () {
+        var raw = stripBOM(String(reader.result || ''));
+        var baseName = file.name.replace(/\.[^.]+$/, '') || 'Imported book';
+        if (!raw.trim()) { skip(file, 'empty.'); next(); return; }
+        var text = /<\s*(html|body|section|p|h[1-6]|div)\b/i.test(raw) ? htmlToMarkdown(raw) : raw;
+        var book = bookFromText(text, baseName);
+        if (book) good.push(book); else skip(file, 'no writing found.');
+        next();
+      };
+      reader.readAsText(file);
+    }
+    next();
+  }
+
   $('#import-file').addEventListener('change', function () {
-    var file = this.files[0];
+    var picked = Array.prototype.slice.call(this.files || []);
     this.value = '';
+    if (picked.length > 1) { importMany(picked); return; }
+    var file = picked[0];
     if (!file) return;
     var reader = new FileReader();
 
@@ -2805,7 +2861,7 @@
     }
   }
 
-  function openImportDialog(fileName, books, parsed) {
+  function openImportDialog(fileName, books, parsed, skipped) {
     var rawList = parsed ? rawListFromJSON(parsed) : null;
     var p = pendingImport = {
       fileName: fileName,
@@ -2827,7 +2883,17 @@
     $('#import-title').textContent = 'Import from ' + fileName;
 
     importBody.appendChild(el('p', 'compare-note',
-      plural(books.length, 'book') + ' found. Nothing is written until you confirm below.'));
+      plural(books.length, 'book') + ' found' + (skipped ? ' in ' + fileName : '') + '. Nothing is written until you confirm below.'));
+
+    if (skipped && skipped.length) {
+      var skipBox = document.createElement('details');
+      skipBox.className = 'import-report';
+      skipBox.open = true;
+      skipBox.appendChild(el('summary', null, plural(skipped.length, 'file') + ' not imported'));
+      skipped.slice(0, 50).forEach(function (x) { skipBox.appendChild(el('div', 'compare-chapter', x.name + ': ' + x.reason)); });
+      if (skipped.length > 50) skipBox.appendChild(el('div', 'compare-sub', '…and ' + (skipped.length - 50) + ' more'));
+      importBody.appendChild(skipBox);
+    }
 
     // The analysis feeds both the comparison shown here and the merge. A failure
     // there must not block a plain import.
@@ -2849,8 +2915,8 @@
     }
     if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.books)) p.validation = RebelMerge.validateBackup(parsed);
 
-    var modes = [['copies', 'Import as copies', books.length > 1 ? 'Add every book in the file as a new copy.' : 'Add it as a new book.']];
-    if (books.length > 1) modes.push(['selected', 'Import selected books', 'Choose which books to add as new copies.']);
+    var modes = [['copies', 'Import as copies', books.length > 1 ? (skipped ? 'Add all ' + books.length + ' as new books, in file-name order.' : 'Add every book in the file as a new copy.') : 'Add it as a new book.']];
+    if (books.length > 1) modes.push(['selected', 'Import selected books', skipped ? 'Choose which of them to add.' : 'Choose which books to add as new copies.']);
     if (p.analysis) modes.push(['merge', 'Merge into this library', 'Combine matching books chapter by chapter, keeping every version you choose to keep.']);
     if (p.validation) modes.push(['restore', 'Restore entire library', 'Replace this library with the file’s. Needs a recovery file and a typed confirmation.']);
 

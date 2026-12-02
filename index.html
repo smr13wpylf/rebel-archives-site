@@ -30,7 +30,7 @@
         <input id="library-search" class="library-search" type="search" autocomplete="off"
                placeholder="Search books…" aria-label="Search books by title or author">
         <button id="btn-compare" class="btn btn-ghost" title="Compare this library with a backup file, without changing anything">Compare</button>
-        <button id="btn-import" class="btn btn-ghost" title="Import a backup, or a Markdown / text / HTML file as a new book">Import</button>
+        <button id="btn-import" class="btn btn-ghost" title="Import a backup, or one or several Markdown / text / HTML files as new books">Import</button>
         <button id="btn-backup" class="btn btn-ghost" title="Download all books as a JSON backup">Backup all</button>
         <button id="btn-theme-lib" class="btn btn-icon" title="Toggle light/dark theme">◐</button>
       </div>
@@ -42,7 +42,7 @@
     <div id="book-grid" class="book-grid"></div>
   </main>
   <!-- No accept filter: iOS greys out .json files when one is set. -->
-  <input type="file" id="import-file" hidden>
+  <input type="file" id="import-file" hidden multiple>
   <input type="file" id="compare-file" hidden>
 </div>
 

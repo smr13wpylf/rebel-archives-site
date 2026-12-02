@@ -10,6 +10,7 @@ named application directories, not `tests/`).
 | `merge.scale.test.js` | Node, ~1 GB RAM | the engine on ~91 MB + ~65 MB (156 MB) |
 | `browser/smoke.browser.js` | Playwright | Compare, Backup all, editor save |
 | `browser/import.browser.js` | Playwright | import dialog, recovery gate, failed writes |
+| `browser/bulk-import.browser.js` | Playwright | several Markdown/text/HTML files at once: one book each, natural order, skipped files listed, recovery and atomic write |
 | `browser/merge.browser.js` | Playwright | merge UI, side-by-side, inert markup, atomic write, repeat |
 | `browser/restore.browser.js` | Playwright | restore gates, validation, id preservation |
 | `browser/security.browser.js` | Playwright | 29 hostile vectors through every render path; legitimate content unchanged; both defence layers |

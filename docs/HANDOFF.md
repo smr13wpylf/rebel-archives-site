@@ -14,7 +14,7 @@ is *worth*, and the traps already fallen into.
 - Built: Library Manager (compare, import modes, merge, restore), imported-HTML security fix
   and remote-image block, storage seam (S0), separate-record storage (S1), device-testing
   tooling, editor caret/footnote repair, optional local caret diagnostics.
-- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **15 suites**;
+- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **16 suites**;
   `--scale` adds the 156 MB suites.
 
 ## How much to trust each thing
@@ -27,6 +27,7 @@ is *worth*, and the traps already fallen into.
 | Library Manager: compare, import, merge, restore | tested, incl. 156 MB | not tested | **not tested** |
 | Imported-HTML security, remote-image block | tested (29 hostile vectors; both layers shown to hold alone) | not tested | **not tested**; HTTPS + service worker under the policy **not tested anywhere** |
 | New storage (S1): saves, edits, aborts, two tabs, 156 MB | tested | **device check passed** (Runs 1-2) | **device check passed** (Run 1); v2 numbers not yet taken |
+| Bulk import of several text files | tested (26 checks) | not tested | **unconfirmed** ([§F](DEVICE_TESTING.md#f-bulk-import-on-the-ipad)) |
 | Footnote lands at the caret | tested incl. emulations | not tested | **confirmed, collapsed caret** (Run 3); selected word **unconfirmed** |
 | Other toolbar tools at the caret, numbering between notes, Cancel, hardware shortcut | tested | not tested | **unconfirmed** ([DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)) |
 | Whole-library single record > ~127 MiB | **refused** (that build) | **accepted** (170 MB) | **accepted** (170 MB) |
