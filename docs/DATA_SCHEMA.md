@@ -56,6 +56,7 @@ the current theme.
   "goalWords": 500,
   "notePlacement": "foot",      // "foot" | "end"
   "dailyProgress": { "2026-11-28": 1147 },  // local date key -> words added
+  "sources": [ /* Source */ ],  // optional, omitted when empty: where the book was imported from (D-022)
   "lastTotalWords": 63069,      // recomputed on load; used for goal deltas
   "chapters": [ /* Chapter */ ]
 }
@@ -68,6 +69,27 @@ the current theme.
 - `updatedAt` is set on every save and on metadata changes. The library is
   ordered by it, newest first.
 - `dailyProgress` keys are local calendar dates (`YYYY-MM-DD`), not UTC.
+- `sources` is written only by import from a file. Absent on a book that never was, so such a book
+  is unchanged. It is rebuilt field by field by `RebelBatch.cleanSources` inside `sanitizeBook()`
+  (a hostile or damaged record loses its bad fields, never the book), carried in backups, and used
+  to recognise a file or text that was imported before. It never contains manuscript text.
+
+```jsonc
+// Source
+{
+  "name": "My Research Notes.docx",  // the file's name when it was imported (max 500)
+  "size": 48213,                      // bytes
+  "modified": 1764547200000,          // the file's last-modified time, epoch ms (0 if unknown)
+  "sha256": "9f2c…",                  // 64 hex: fingerprint of the file's bytes ("" if none)
+  "contentSha256": "41ab…",           // 64 hex: fingerprint of the converted chapter text
+  "converter": "docx-1",              // "docx-1" | "text-1": which converter made the book
+  "importedAt": 1764633600000,        // epoch ms
+  "session": "m8f2k1x9ab"             // groups the books made in one import session (max 64)
+}
+```
+
+At most 100 per book. A book may share fingerprints with another: importing a duplicate on purpose
+makes a second book, never a replacement.
 
 ## Chapter
 

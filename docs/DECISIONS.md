@@ -6,6 +6,84 @@ writes the next line of code.
 
 ---
 
+## D-022 · Bulk import runs as a session of batches, with a complete file list, provenance and fingerprints — 2026-12-02
+
+**Problem.** The first real bulk import (241 files) showed that a long selection needs more than a
+preview: a status for every file, a complete record of what happened to each, a way to continue past
+the 96 MB conversion safeguard without picking the files again, and some memory of what has already
+been imported, so that doing it twice does not make twice the books.
+
+**Decision.** A selection of several files, or a single Word file, picture or known-unsupported
+format, becomes an **import session** (`js/batch.js` holds the pure parts; `js/app.js` the UI).
+
+- **Ten statuses, one per file, always exactly one:** Pending conversion · Converting · Successfully
+  converted · *Ready for import (not saved yet)* · *Saved to library* · Duplicate · Unsupported
+  format · Failed conversion · Skipped by you · Image (not imported). "Ready" and "Saved" are
+  deliberately different words: a file is **Saved** only after the IndexedDB transaction's
+  `oncomplete` (the same rule as every other write); until then it exists only in memory.
+- **A complete, searchable file list** replaces the truncated report: every file, its original name
+  beside its proposed book title (editable per file, resettable per file or in bulk to the file
+  name), status, reason, size; search over names, titles and reasons (never the manuscript);
+  filter by status. **Download list (CSV / JSON)** writes the same list as an import manifest: name,
+  size, modified time, kind, status, reason, titles, chapters, words, **SHA-256 of the file and of the
+  converted text**, what it duplicated, batch, the id of the saved book. **No manuscript text** is in a
+  manifest; CSV cells that start with `= + - @` are neutralised so a hostile file name cannot become a
+  spreadsheet formula.
+- **Save batch and continue.** Files are converted one at a time until the batch holds its memory
+  budget; the dialog lists them, the person edits and unticks, downloads a recovery file and saves;
+  the next batch then starts by itself from the same selection. **The file picker is opened once.**
+  Each batch has its own recovery file (the library has changed, so the previous one no longer
+  matches) and its own atomic `commitBooks`. Closing between batches keeps what was saved and reports
+  the rest as *Pending conversion* ("not processed").
+- **Final reconciliation.** When the session ends, a table accounts for every selected file by status
+  and says so ("241 files selected, 241 accounted for"). A count that does not add up is reported as
+  a fault, not hidden.
+- **Provenance.** A book made from a file records `sources: [{name, size, modified, sha256,
+  contentSha256, converter, importedAt, session}]` (max 100 per book). It is rebuilt field by field
+  on import (`cleanSources`, a whitelist; an unknown or hostile field is dropped) and **omitted when
+  empty**, so books that were never imported from a file are byte-for-byte unchanged. It travels in
+  backups, so merging and restoring keep it. **New field: `sources`; `sanitizeBook()` updated**
+  (DATA_SCHEMA.md).
+- **Duplicates, never silently overwritten.** Against the library (any earlier session, found through
+  `sources`) and against the rest of the selection: the same file bytes; the same converted text; or
+  every substantial chapter (40+ characters) already present in one book. A duplicate is **not
+  imported unless the person ticks it, and then it is added as a separate new book**; nothing in the
+  library is ever changed, renamed or replaced by an import session. A single Markdown/text file
+  chosen alone gets the same check as a warning in the existing dialog.
+- **The 96 MB safeguard is kept, and shrinks.** `budget(library) = max(16 MiB, min(96 MiB, 192 MiB −
+  library))`, recomputed before every batch, because the library is held in memory and a save copies
+  it. **The 192 MiB ceiling (twice the cap) is an assumption, not a measurement, and has not been
+  checked on an iPad.** The cap never grows. A batch always converts at least one file, so progress
+  is never blocked, and a single file over 200 MB is refused. Not a limit of IndexedDB: see D-014.
+- **Pictures are recognised, not imported.** PNG, JPG, JPEG and WebP are listed as *Image (not
+  imported)*; nothing is stored, assigned or changed (HEIC, GIF, BMP, TIFF and SVG are "unsupported",
+  not cover candidates). **Proposal, not built:** (1) a *cover* action on a picture row that, for a
+  chosen existing or newly imported book, previews the picture through the existing cover resizer
+  (max 600×900 JPEG, the same path "set cover" uses) and writes `cover` only after a confirmation and
+  a recovery file; (2) a future *image collection* (a separate store, so pictures are not forced into
+  one library value) fed from the same row; (3) a **suggestion** only, never an automatic assignment,
+  when a picture's file name equals a book's title or source name. No part of this is built.
+- **Roadmap, not built:** PDF and EPUB import. They are named as *planned* in the list, never as
+  broken. See TASKS.md.
+
+**Why not.** *One long preview of everything*: 241 documents of any size do not fit in memory at once
+on a device with a hard process limit, and a single save would be one enormous, un-undoable write.
+*Silently skipping duplicates*: a hash match proves identical bytes, not intent, so the person is
+told and decides. *Merging a duplicate into the existing book*: that changes existing work; the
+merge engine (D-015) is the place for that, with its own gates.
+
+**What was verified (Chromium 158, Linux, headless; not iPad).** `tests/batch.test.js` (52 checks),
+`tests/browser/batches.browser.js`, and the rewritten bulk-import and docx suites: statuses, search,
+title edit/reset, manifest contents, a selection saved in several batches with one picker use, a new
+recovery file per batch, the budget shrinking with the library, converted-versus-saved, pictures
+untouched, duplicates across sessions and after a reload, a forced duplicate appended with every existing
+book byte-identical, cancel between batches, a failed save mid-session, and no network request.
+**Unverified:** that an iPad keeps the chosen `File` handles valid between batches (a handle that
+cannot be read again fails that file with a message and the batch carries on), hashing speed there,
+and the 192 MiB assumption. See DEVICE_TESTING.md §J.
+
+---
+
 ## D-020 · Word (.docx) import is a native converter in `js/docx.js`, with no dependency — 2026-12-02
 
 **Decision.** A `.docx` is converted in the browser by a small converter written for this

@@ -14,7 +14,7 @@ is *worth*, and the traps already fallen into.
 - Built: Library Manager (compare, import modes, merge, restore), imported-HTML security fix
   and remote-image block, storage seam (S0), separate-record storage (S1), device-testing
   tooling, editor caret/footnote repair, optional local caret diagnostics.
-- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **18 suites**;
+- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **20 suites**;
   `--scale` adds the 156 MB suites.
 
 ## How much to trust each thing
@@ -29,7 +29,8 @@ is *worth*, and the traps already fallen into.
 | Imported-HTML security, remote-image block | tested (29 hostile vectors; the page policy alone stopped every script with the cleaner off; both off = hijacked) | not tested | **not tested**; HTTPS + service worker under the policy **not tested anywhere** |
 | New storage (S1): saves, edits, aborts, two tabs, 156 MB | tested | **device check passed** (Runs 1-2) | **device check passed** (Run 1); v2 numbers not yet taken |
 | Word (.docx) import, single and bulk (D-020) | tested: 108 checks, 241 files in ~9 s, hostile and damaged files; 60 pandoc docs match Mammoth letter for letter. **No document saved by Word/Pages/Google Docs has been tried** | not tested | **not tested**; `DecompressionStream('deflate-raw')` in Safari unverified ([§I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)) |
-| Bulk import of several text files | tested (26 checks) | not tested | **unconfirmed** ([§F](DEVICE_TESTING.md#f-bulk-import-on-the-ipad)) |
+| Bulk import of several text files | tested (38 checks) | not tested | **works** (owner: a 241-file selection; only the 2 non-Word files were recognised, which is why D-020 exists) |
+| Import sessions: file list, batches, duplicates, manifest, reconciliation (D-022) | tested: `batches.browser.js` (~80 checks), `batch.test.js` (52); several batches from one picker use, duplicates across reloads, nothing existing changed | not tested | **not tested**: retained `File` handles between batches, hashing speed, the 192 MiB memory assumption ([§J](DEVICE_TESTING.md#j-the-file-list-and-batches-on-the-ipad)) |
 | Footnote lands at the caret | tested incl. emulations | not tested | **confirmed, collapsed caret** (Run 3); selected word **unconfirmed** |
 | Other toolbar tools at the caret, numbering between notes, Cancel, hardware shortcut | tested | not tested | **unconfirmed** ([DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)) |
 | Whole-library single record > ~127 MiB | **refused** (that build) | **accepted** (170 MB) | **accepted** (170 MB) |

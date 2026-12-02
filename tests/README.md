@@ -11,8 +11,10 @@ named application directories, not `tests/`).
 | `browser/smoke.browser.js` | Playwright | Compare, Backup all, editor save |
 | `browser/import.browser.js` | Playwright | import dialog, recovery gate, failed writes |
 | `browser/docx.browser.js` | Playwright | Word import: formatting, headings to chapters, lists, tables, links, pictures, notes, text boxes, hostile and damaged files, files from python-docx / pandoc / LibreOffice when installed, a 241-file mixed selection, progress, Cancel, the batch size stop, source files unchanged |
+| `batch.test.js` | Node | `js/batch.js`: SHA-256 against Node's, file classes, the memory budget curve, provenance cleaning, duplicate detection, reconciliation, manifest and CSV formula guard |
+| `browser/batches.browser.js` | Playwright | import sessions: statuses, search/filter, title edit and reset, manifest contents, several batches from one picker use, a new recovery file per batch, the budget shrinking, converted vs saved, pictures untouched, duplicates across reloads, forced duplicate appended, cancel between batches, failed save mid-session |
 | `browser/service-worker.browser.js` | Playwright | the service worker under the page policy over `127.0.0.1`: installs, caches every shell file, loads and saves offline |
-| `browser/bulk-import.browser.js` | Playwright | several Markdown/text/HTML files at once: one book each, natural order, skipped files listed, recovery and atomic write |
+| `browser/bulk-import.browser.js` | Playwright | several Markdown/text/HTML files at once through the file list: one book each, natural order, every file listed with its reason, untick, recovery and atomic write, 60 files on the new storage at 390 px |
 | `browser/merge.browser.js` | Playwright | merge UI, side-by-side, inert markup, atomic write, repeat |
 | `browser/restore.browser.js` | Playwright | restore gates, validation, id preservation |
 | `browser/security.browser.js` | Playwright | 29 hostile vectors through every render path; legitimate content unchanged; both defence layers |

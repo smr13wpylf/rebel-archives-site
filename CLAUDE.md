@@ -29,6 +29,7 @@ index.html           markup, toolbar, modals
 js/app.js            the application, one IIFE
 js/compare.js        read-only library comparison; pure, runs in Node too
 js/docx.js           Word (.docx) import: zip + OOXML to chapters, client-side, no dependency (D-020)
+js/batch.js          import sessions: statuses, file classes, fingerprints, duplicates, memory budget, manifest; pure, runs in Node too (D-022)
 js/merge.js          merge planning and restore validation; pure, runs in Node too
 js/store.js          record layout (split/join/diff) for the new storage; pure, runs in Node too
 js/storage-v2.js     the experimental separate-record storage; off by default

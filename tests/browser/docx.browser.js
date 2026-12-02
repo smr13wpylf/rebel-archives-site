@@ -204,6 +204,11 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
   const write = (name, buf) => { const f = path.join(dir, name); fs.writeFileSync(f, buf); return f; };
   const pickFiles = async files => { t._seen = t.dialogs.length; await page.setInputFiles('#import-file', files); };
   const waitDialog = async (ms) => { for (let i = 0; i < (ms || 2400); i++) { if (await t.modalOpen() || t.dialogs.length > (t._seen || 0)) return; await page.waitForTimeout(50); } };
+  const rx = n => new RegExp('^' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
+  const rowOf = name => page.locator('.inv-table tbody tr', { has: page.locator('.inv-file', { hasText: rx(name) }) });
+  const statusOf = async name => (await rowOf(name).locator('.st').innerText()).trim();
+  const detailOf = async name => (await rowOf(name).locator('.inv-detail').innerText()).trim();
+  const finished = async () => { await page.waitForFunction(() => /every file accounted for/.test(document.querySelector('#import-title').textContent) && !document.querySelector('#import-modal').hidden, null, { timeout: 120000 }); };
 
   H.section('one Word file: preview, recovery, save');
   await t.open(left);
@@ -214,19 +219,23 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
   await pickFiles([single]); await waitDialog();
   H.ok(await t.modalOpen(), 'the import dialog opens for a single .docx');
   let body = await page.locator('#import-body').innerText();
-  H.ok(/1 book found in My Research Notes\.docx/.test(body) && /Carried over from the Word files: 1 picture, 1 table, 1 footnote or endnote, 1 link\./.test(body), 'the preview says what was found and what came across: ' + body.match(/Carried over[^.]*\./));
+  H.ok(await rowOf('My Research Notes.docx').count() === 1 && (await statusOf('My Research Notes.docx')) === 'Ready for import (not saved yet)', 'the file is listed as ready, not as saved');
+  H.ok(await rowOf('My Research Notes.docx').locator('.inv-input').inputValue() === 'My Research Notes', 'the proposed title is the file name (the document has no title of its own)');
+  H.ok(/Carried over from the Word files in this batch: 1 picture, 1 table, 1 footnote or endnote, 1 link\./.test(body), 'the preview says what came across: ' + body.match(/Carried over[^.]*\./));
   H.ok(await t.readDB() === before, 'nothing is written while previewing');
-  H.ok(await page.locator('#import-apply').isDisabled(), 'Import waits for the recovery file');
+  H.ok(await page.locator('#import-apply').isDisabled(), 'saving waits for the recovery file');
   await page.click('#import-cancel');
   H.ok(await t.readDB() === before, 'cancelling the preview writes nothing');
   await pickFiles([single]); await waitDialog();
-  const rec = await t.recover(); await t.applyAndWait();
+  const rec = await t.recover(); await page.click('#import-apply'); await finished();
   let books = await t.readBooks(), nb = books[books.length - 1];
   H.ok(rec.books.length === left.books.length, 'the recovery file is the library as it was');
   H.ok(books.length === left.books.length + 1 && nb.title === 'My Research Notes' && nb.chapters.map(c => c.title).join('|') === 'First Part|Second Part', 'one new book, named after the file, split on its headings: ' + nb.title + ' / ' + nb.chapters.map(c => c.title));
   H.ok(/note-ref/.test(nb.chapters[0].content) && /<img src="data:image\/png/.test(nb.chapters[0].content) && /<table>/.test(nb.chapters[1].content), 'note, picture and table are in the stored chapters');
+  H.ok(nb.sources && nb.sources.length === 1 && nb.sources[0].name === 'My Research Notes.docx' && nb.sources[0].sha256 === singleHash, 'the book remembers its source file name and fingerprint');
   H.ok(JSON.stringify(books.slice(0, left.books.length)) === JSON.stringify(JSON.parse(before).books), 'the existing books are untouched');
   H.ok(sha(single) === singleHash, 'the source file is byte-identical afterwards');
+  await page.click('#import-cancel');
   await page.reload(); await page.waitForSelector('.book-card');
   H.ok((await t.readBooks()).length === left.books.length + 1, 'the book survives a reload');
   await page.locator('.book-card:not(.book-card-new)', { hasText: 'My Research Notes' }).click();
@@ -243,16 +252,18 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
   const afterEdit = (await t.readBooks()).pop();
   H.ok(/<table>/.test(afterEdit.chapters[1].content) && /typed-after-import/.test(afterEdit.chapters[1].content), 'typing inside an imported table saves and keeps the table');
   H.ok(/note-ref/.test(afterEdit.chapters[0].content) && /<a href="https:\/\/example\.org\/"/.test(afterEdit.chapters[0].content) && /<img src="data:image\/png/.test(afterEdit.chapters[0].content) && /typed-in-first/.test(afterEdit.chapters[0].content), 'editing a chapter with a note, link and picture keeps all three');
+  H.ok(afterEdit.sources && afterEdit.sources.length === 1, 'editing the book keeps its source record');
 
   H.section('damaged single file');
   await t.open(left); const b2 = await t.readDB();
   t.dialogs.length = 0;
   await pickFiles([write('broken.docx', good.subarray(0, 300))]); await waitDialog();
-  H.ok(t.dialogs.some(m => /"broken\.docx" could not be imported/.test(m) && /Damaged|Not a readable/.test(m)) && !(await t.modalOpen()), 'a damaged file gets a plain message naming it: ' + t.dialogs.join('|').slice(0, 160));
-  H.ok(await t.readDB() === b2, 'and nothing changes');
-  t.dialogs.length = 0;
+  H.ok(await t.modalOpen() && (await statusOf('broken.docx')) === 'Failed conversion' && /Damaged|Not a readable/.test(await detailOf('broken.docx')), 'a damaged file is listed as failed, with a plain reason: ' + (await detailOf('broken.docx')).slice(0, 100));
+  H.ok(await t.readDB() === b2 && (await page.locator('#import-apply').innerText()) === 'Finish', 'nothing changes, and there is nothing to save');
+  await page.click('#import-cancel');
   await pickFiles([write('old.doc', Buffer.alloc(600))]); await waitDialog();
-  H.ok(t.dialogs.some(m => /old-format Word file \(\.doc\)/.test(m)), 'an old .doc is explained, not misread as text');
+  H.ok((await statusOf('old.doc')) === 'Unsupported format' && /old-format Word file \(\.doc\)/.test(await detailOf('old.doc')), 'an old .doc is explained, not misread as text');
+  await page.click('#import-cancel');
 
   H.section('a big mixed selection (241 files)');
   await t.open(left);
@@ -269,31 +280,32 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
   await pickFiles(files); await waitDialog(6000); await watcher;
   const took = ((Date.now() - t1) / 1000).toFixed(1);
   body = await page.locator('#import-body').innerText();
-  const found = Number((body.match(/(\d+) books found/) || [])[1]);
-  console.log('  INFO  241 files previewed in ' + took + ' s in headless Chromium on Linux; ' + seen.length + ' progress snapshots; e.g. ' + JSON.stringify(seen[Math.floor(seen.length / 2)] || seen[0]));
-  H.ok(found === 232, 'every readable file is a book: 230 Word + 1 Markdown + 1 text = 232 (saw ' + found + ')');
-  H.ok(/9 files not imported/.test(body), 'the other nine are listed: ' + (body.match(/\d+ files? not imported/) || ['none']));
-  H.ok(/damaged-1\.docx: (Damaged|Not a readable)/.test(body) && /damaged-2\.docx: (Too small|Not a readable)/.test(body) && /empty\.docx: The file is empty/.test(body), 'each damaged file says why');
-  H.ok(/~\$doc-001\.docx: a Word temporary lock file/.test(body) && /legacy\.doc: an old-format Word file/.test(body) && /paper\.pdf: not supported yet/.test(body) && /blank\.docx: no readable text/.test(body) && /template\.dotx: a Word template/.test(body) && /backup\.json: a backup file/.test(body), 'lock file, old .doc, PDF, blank document, template and backup each have their own reason');
-  H.ok(seen.length > 5 && seen.some(s => /^File \d+ of 241: doc-/.test(s[0])) && seen.some(s => /\d+ converted · \d+ could not be imported/.test(s[1])), 'progress showed the current file and running counts');
+  const chip = async label => Number(((await page.locator('.batch-chip', { hasText: label }).first().innerText().catch(() => '')).match(/(\d+)\s*$/) || [])[1] || 0);
+  console.log('  INFO  241 files listed in ' + took + ' s in headless Chromium on Linux; ' + seen.length + ' progress snapshots; e.g. ' + JSON.stringify(seen[Math.floor(seen.length / 2)] || seen[0]));
+  H.ok(await page.locator('.inv-table tbody tr').count() === 241, 'all 241 files have a row');
+  H.ok(await chip('Ready for import') === 232, 'every readable file is a book: 230 Word + 1 Markdown + 1 text = 232 (saw ' + await chip('Ready for import') + ')');
+  H.ok(await chip('Failed conversion') === 4 && await chip('Unsupported format') === 5, 'the other nine are counted, not dropped: 4 failed and 5 unsupported');
+  H.ok(/^(Damaged|Not a readable)/.test(await detailOf('damaged-1.docx')) && /^(Too small|Not a readable)/.test(await detailOf('damaged-2.docx')) && /^The file is empty/.test(await detailOf('empty.docx')), 'each damaged file says why');
+  H.ok(/^A Word temporary lock file/.test(await detailOf('~$doc-001.docx')) && /^An old-format Word file/.test(await detailOf('legacy.doc')) && /^PDF import is planned/.test(await detailOf('paper.pdf')) && /^No readable text/.test(await detailOf('blank.docx')) && /^A Word template/.test(await detailOf('template.dotx')) && /^A backup file/.test(await detailOf('backup.json')), 'lock file, old .doc, PDF, blank document, template and backup each have their own reason');
+  H.ok(seen.length > 5 && seen.some(s => /^File \d+ of 236: doc-/.test(s[0])) && seen.some(s => /\d+ converted · \d+ duplicate · \d+ could not be imported/.test(s[1])), 'progress showed the current file and running counts');
   H.ok(seen.length && new Set(seen.map(s => s[2])).size > 5, 'and the bar advanced');
-  H.ok(/Carried over from the Word files: 23 pictures, 230 tables/.test(body), 'totals are reported: ' + (body.match(/Carried over[^.]*\./) || [''])[0]);
-  H.ok(await t.readDB() === await t.readDB() && (await page.evaluate(() => document.querySelector('#progress-modal').hidden)), 'the progress dialog is gone when the preview is shown');
+  H.ok(/Carried over from the Word files in this batch: 23 pictures, 230 tables/.test(body), 'totals are reported: ' + (body.match(/Carried over[^.]*\./) || [''])[0]);
+  H.ok(await page.evaluate(() => document.querySelector('#progress-modal').hidden), 'the progress dialog is gone when the list is shown');
   H.ok(files.every((f, i) => sha(f) === hashes[i]), 'all 241 source files are byte-identical after conversion');
   H.ok(requests.length === 0, 'no network request was made at any point: ' + requests.slice(0, 3));
 
   H.section('choose a few of the 232, then save');
-  await t.mode('selected');
-  H.ok(await page.locator('.import-pick input:checked').count() === 0, 'selection starts empty');
-  const titles = await page.locator('.import-pick span:first-of-type').allInnerTexts();
-  H.ok(titles.length === 232 && titles.indexOf(' Research volume 7') >= 0, 'all 232 are listed by title');
-  await page.locator('.import-pick', { hasText: 'Research volume 7' }).first().locator('input').check();
-  await page.locator('.import-pick', { hasText: 'Research volume 120' }).first().locator('input').check();
-  await t.recover(); await t.applyAndWait();
+  await page.click('text=Untick all');
+  H.ok(await page.locator('.inv-table tbody input[type=checkbox]:checked').count() === 0 && (await page.locator('#import-apply').innerText()) === 'Finish', 'with everything unticked the button no longer offers to save anything');
+  await rowOf('doc-007.docx').locator('input[type=checkbox]').check();
+  await rowOf('doc-120.docx').locator('input[type=checkbox]').check();
+  await t.recover(); await page.click('#import-apply'); await finished();
   books = await t.readBooks();
   H.ok(books.length === left.books.length + 2 && books.slice(-2).map(b => b.title).sort().join('|') === 'Research volume 120|Research volume 7', 'only the ticked two were added: ' + books.slice(-2).map(b => b.title));
   const v120 = books.find(b => b.title === 'Research volume 120');
   H.ok(v120.chapters.length === 3 && /<img src="data:image\/png/.test(v120.chapters[2].content) && /<ul><li>Item one/.test(v120.chapters[0].content), 'a converted book has its chapters, list and picture');
+  H.ok(/241 files selected, 241 accounted for/.test(await page.locator('#import-body').innerText()), 'the closing summary accounts for all 241');
+  await page.click('#import-cancel');
 
   H.section('cancelling a long conversion');
   await t.open(left); const b3 = await t.readDB();
@@ -307,13 +319,14 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
   H.ok(t.dialogs.some(m => /Import cancelled\. Nothing was changed\./.test(m)) && !(await t.modalOpen()), 'Cancel stops the batch and says nothing was changed');
   H.ok(await t.readDB() === b3, 'the library is byte-identical');
 
-  H.section('a batch that would hold too much at once');
+  H.section('a selection that would hold too much at once: converted in batches');
   await t.open(left);
   const heavy = []; for (let i = 1; i <= 9; i++) heavy.push(write('heavy-' + i + '.docx', D.docx({ body: X.h(1, 'Big ' + i) + X.p(X.picture('rIdI1')), images: { rIdI1: D.fakePng(12 * 1048576) } })));
   await pickFiles(heavy); await waitDialog(6000);
-  body = await page.locator('#import-body').innerText();
-  const heavyBooks = Number((body.match(/(\d+) books? found/) || [])[1]);
-  H.ok(heavyBooks >= 5 && heavyBooks < 9 && /not converted yet: this batch reached the size/.test(body), 'conversion stops at a size guard and lists what is left for another batch (' + heavyBooks + ' converted)');
+  const conv1 = await chip('Ready for import'), waiting = await chip('Pending conversion');
+  H.ok(conv1 >= 5 && conv1 < 9 && waiting === 9 - conv1, 'conversion stops at the 96 MiB safeguard and the rest wait, still listed, for the next batch (' + conv1 + ' converted, ' + waiting + ' waiting)');
+  H.ok(/still waiting\. After you save this batch they are converted automatically/.test(await page.locator('#import-body').innerText()) && /Save \d+ books and continue/.test(await page.locator('#import-apply').innerText()), 'and the button says it continues with them');
+  H.ok(await page.evaluate(() => RebelBatch.LIMITS.batchCap === 96 * 1048576), 'the safeguard is still exactly 96 MiB');
   await page.click('#import-cancel');
 
   H.section('hostile Word files through the whole flow');
@@ -321,7 +334,8 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
   const bad = write('hostile.docx', D.docx({ links: { l1: 'javascript:window.__pwned=1' }, images: { rIdI1: { name: 'media/a.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="window.__pwned=2"><script>window.__pwned=3</script></svg>') } },
     body: X.h(1, evil) + X.p(evil) + X.p(X.link('l1', 'click')) + X.p(X.picture('rIdI1')) }));
   await pickFiles([bad]); await waitDialog();
-  await t.recover(); await t.applyAndWait();
+  await t.recover(); await page.click('#import-apply'); await finished();
+  await page.click('#import-cancel');
   const hb = (await t.readBooks()).pop();
   H.ok(!hb.chapters.some(c => /<(script|svg|a)\b/i.test(c.content) || /<[^>]*\son\w+\s*=/i.test(c.content) || /<a\b[^>]*href\s*=\s*["']?\s*javascript/i.test(c.content)) && hb.chapters.some(c => /&lt;script&gt;/.test(c.content)), 'nothing active was stored; the hostile text survives only as text');
   await page.locator('.book-card:not(.book-card-new)', { hasText: 'hostile' }).click();

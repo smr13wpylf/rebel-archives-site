@@ -237,6 +237,29 @@ Word files are fine to use: they are only read, and nothing leaves the device.
 
 Report: iPad model and iOS, how many files, total time, any file that failed and the message shown.
 
+## J. The file list and batches, on the iPad
+
+Chromium tested all of this (D-022). The iPad can show four things the container cannot: whether the
+`File` handles from the picker stay readable between batches, how long hashing takes there, whether
+memory holds, and whether the layout is usable. **Use the test address and not your real library.**
+
+1. **Choose 20-30 documents** (Word and others, plus a picture and a PDF). **Expected:** progress,
+   then a list with one row per file. Each row shows the original file name, a book title you can
+   edit, and a status. The picture says "Image (not imported)"; the PDF says "planned".
+2. **Search and filter** the list; edit one title; tap the ↺ button; try "Use file names as titles".
+3. **Download list (CSV)** and open it. **Expected:** one line per file, no document text.
+4. **Save batch.** Download the recovery file, tick the box, save. **Expected:** rows now say "Saved to
+   library"; if some files were still waiting, the next batch starts **without opening the picker**.
+   **If a later batch reports a file as unreadable ("could not be read…"), that is the result I need:
+   note which file and when.**
+5. **Choose the same files again.** **Expected:** every one is a duplicate; nothing is added unless you
+   tick it.
+6. **The 241.** Note how long, and whether Safari reloaded the page between batches.
+7. **Closing summary:** "N files selected, N accounted for". Send me the CSV (names only) if the
+   counts or reasons surprise you.
+
+Report: iPad model and iOS, how many files, batches, total time, any file that failed and the message.
+
 ## D. If something goes wrong
 
 - The app and the check page never delete anything outside their own origin.

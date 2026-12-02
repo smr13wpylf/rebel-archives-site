@@ -28,6 +28,7 @@ Playwright path) passes **18 suites** (Chromium only); `--scale` adds the 156 MB
 - Never deploy to `main`; never put real library data in the repo or container.
 
 **Open work, in order** (details in [TASKS.md](TASKS.md)):
+0a. **Owner: the file list and batches on the iPad** ([DEVICE_TESTING.md §J](DEVICE_TESTING.md#j-the-file-list-and-batches-on-the-ipad)).
 0. **Owner: Word import on the iPad** ([DEVICE_TESTING.md §I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)): one file, a batch, then the 241. This is what unblocks the real consolidation. Then 1-4 below.
 1. **Owner: the remaining manual editor checks on the iPad**: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad) (selected-word note first, then numbering between notes, Cancel, hardware shortcut, the other tools, the heading-on-a-footnoted-paragraph case, reload/backup/import). `?diag=1` stays available if anything misbehaves ([§E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics)).
 2. Owner: re-run the device check page (tool v2) **on the iPad** at 91 and 156 MB; the
@@ -73,6 +74,20 @@ and atomic write, and the HTML cleaner. **Chromium only so far:** 108 checks; 60
 agree with Mammoth letter for letter; not yet tried on the iPad ([DEVICE_TESTING.md §I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)),
 **and never tried on a document saved by Word itself.** D-021 proposes "several documents as chapters
 of one book" (not built).
+
+**Import sessions** ([D-022](DECISIONS.md)). A selection of files, or one Word file or picture, opens a
+searchable **file list**: every file with its original name, an editable proposed book title (reset
+one or all to the file name), one of ten statuses (*Ready for import (not saved yet)* and *Saved to
+library* are kept apart), and the reason for any file that was not imported. **Save batch and
+continue** converts a selection in batches under the 96 MB safeguard (which shrinks as the library
+grows) without reopening the file picker, with a recovery file and atomic write per batch. Each book
+records its source file name, size and **SHA-256 fingerprints** (`sources`), so the same file or text
+chosen again, in any later session, is reported as a **duplicate** and only added, as a separate book,
+if ticked; nothing existing is ever replaced. A **CSV or JSON manifest** lists every file (no
+manuscript text), and a **closing summary** accounts for every file selected. PNG/JPG/JPEG/WebP are
+recognised and left alone (cover / image-collection proposal in D-022; PDF and EPUB are on the roadmap).
+Chromium only: 52 + ~80 + the rewritten bulk and Word suites; **not yet tried on the iPad**
+([§J](DEVICE_TESTING.md#j-the-file-list-and-batches-on-the-ipad)).
 
 **Phase 2.2b — merge and restore.** `js/merge.js` plus modes in the same dialog.
 

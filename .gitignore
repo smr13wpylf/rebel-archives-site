@@ -9,6 +9,9 @@ backups/
 private/
 research/
 
+# Import manifests list a user's file names and fingerprints
+rebel-archives-import-manifest-*
+
 # Anything exported from the app for reading or printing
 *.docx
 *.epub

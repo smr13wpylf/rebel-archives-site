@@ -11,6 +11,7 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remains is
 **verification on real hardware and decisions**, in this order:
 
+0a. **Batch import on the iPad** ([DEVICE_TESTING.md §J](DEVICE_TESTING.md#j-the-file-list-and-batches-on-the-ipad)): the file list, "Save batch and continue", duplicates. Built and passing in Chromium (D-022); the iPad is the open question.
 0. **Word import on the iPad** ([DEVICE_TESTING.md §I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)):
    one file, a batch of 10-20, then the 241. Built and passing in Chromium (D-020); the iPad
    (Safari's unzip support, real Word-saved documents, memory) is the open question. Proposed next,
@@ -104,6 +105,19 @@ identifiers. A Research Inbox for reviewing incoming material and assigning it
 to books. Nothing is written into an existing manuscript automatically. No
 cloud server, no API credentials in browser-side JavaScript. **The app stays
 fully functional without any external tool.**
+
+## Roadmap — more import formats and pictures (not started; none of it is built)
+
+- **PDF import.** Text-layer PDFs only at first (no OCR); page text to chapters. Needs a decision on
+  dependencies: a PDF reader is far larger than the Word converter, and the app has none. Until
+  then a PDF is listed as "planned", never as broken.
+- **EPUB import.** An EPUB is a zip of XHTML, so it can reuse `docx.js`'s zip reader and the HTML
+  cleaner; chapters follow the spine, the cover and title come from the package file.
+- **Pictures: cover assignment and an image collection** (D-022 proposal). Standalone PNG/JPG/JPEG/WebP
+  are recognised today and left alone. Proposed: a *cover* action per picture, never automatic; a
+  separate image store so pictures do not inflate the single library value; a name-match
+  *suggestion* only.
+- **Several documents as chapters of one book** (D-021).
 
 ## Phase 6 — Performance and recovery
 

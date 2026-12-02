@@ -16,6 +16,12 @@ nothing is sent anywhere.
 - **Bulk import.** Pick many Markdown, text, HTML or **Word (.docx)** files at once; each becomes its own book.
   Word files keep their headings (as chapters), formatting, lists, tables, links, pictures and footnotes,
   convert on the device with a progress dialog, and are never modified.
+- **A complete file list for big imports.** Every file you choose is listed with its original name, an
+  editable book title and one status (ready, saved, duplicate, unsupported, failed, skipped, picture…),
+  searchable and downloadable as a CSV or JSON list. A long selection is converted and saved in
+  **batches without choosing the files again**, and a closing summary accounts for every file. Books
+  remember the file they came from, so choosing the same file twice is flagged as a duplicate instead of
+  being imported twice, and nothing already in your library is ever overwritten.
 - **Footnotes land where you put them.** On iPad they were always inserted at the top of the
   chapter. Fixed.
 - **Imported files can no longer run code or phone home.** Chapter HTML from a backup or HTML

@@ -1,5 +1,6 @@
 /* Bulk import: several Markdown / text / HTML files at once, each a new book.
-   Reuses the import dialog, so the preview, recovery file and atomic write apply.
+   Goes through the file list (D-022), so the preview, recovery file and atomic write apply.
+   The batch and provenance behaviour has its own suite: batches.browser.js.
    Run:  NODE_PATH=$(npm root -g) node tests/browser/bulk-import.browser.js */
 const fs = require('fs'), path = require('path');
 const H = require('./helpers.js');
@@ -21,50 +22,63 @@ const waitDialog = async t => { for (let i = 0; i < 100; i++) { if (await t.moda
 
 (async () => {
   const t = await H.start(), page = t.page;
+  const rowOf = name => page.locator('.inv-table tbody tr', { has: page.locator('.inv-file', { hasText: new RegExp('^' + name.replace(/[.]/g, '\\.') + '$') }) });
+  const statusOf = async name => (await rowOf(name).locator('.st').innerText()).trim();
+  const detailOf = async name => (await rowOf(name).locator('.inv-detail').innerText()).trim();
+  const finished = async () => { await page.waitForFunction(() => /every file accounted for/.test(document.querySelector('#import-title').textContent) && !document.querySelector('#import-modal').hidden, null, { timeout: 60000 }); };
 
-  H.section('several files, one book each');
+  H.section('several files, one book each, every file listed');
   await t.open(left);
   const before = await t.readDB();
   await pick(t, ['chapter10.md', 'chapter2.md', 'chapter1.txt', 'notes.html', 'empty.md', 'backup.json', 'photo.png', 'archive.pdf']);
   await waitDialog(t);
   H.ok(await t.modalOpen(), 'the import dialog opens');
-  const body = await page.locator('#import-body').innerText();
-  H.ok(/4 books found in 8 files/.test(body), 'four usable files are four books: ' + (body.match(/\d+ books? found[^.]*/) || [''])[0]);
-  H.ok(/4 files not imported/.test(body), 'the other four are listed, not silently dropped');
-  H.ok(/empty\.md: empty/.test(body) && /backup\.json: a backup file/.test(body) && /photo\.png: not a Word, Markdown, text or HTML file/.test(body) && /archive\.pdf: not supported yet/.test(body), 'each with its own reason');
+  H.ok(/Import 8 files/.test(await page.locator('#import-title').innerText()), 'titled with the number of files selected');
+  H.ok(await page.locator('.inv-table tbody tr').count() === 8, 'every one of the 8 files has a row (none dropped, none truncated)');
+  H.ok((await statusOf('chapter10.md')) === 'Ready for import (not saved yet)', 'a converted file says it is ready, not saved: ' + await statusOf('chapter10.md'));
+  H.ok((await statusOf('empty.md')) === 'Failed conversion' && /Empty/.test(await detailOf('empty.md')), 'an empty file failed, with its reason');
+  H.ok((await statusOf('backup.json')) === 'Unsupported format' && /backup file/.test(await detailOf('backup.json')), 'a backup is unsupported here, with its reason');
+  H.ok((await statusOf('photo.png')) === 'Image (not imported)' && /Nothing was imported or assigned/.test(await detailOf('photo.png')), 'a picture is recognised as a picture, not as a failed document');
+  H.ok((await statusOf('archive.pdf')) === 'Unsupported format' && /PDF import is planned/.test(await detailOf('archive.pdf')), 'a PDF is named as planned');
   H.ok(await t.readDB() === before, 'nothing is written while the dialog is open');
-  H.ok(await page.locator('#import-apply').isDisabled(), 'Import waits for the recovery file');
+  H.ok(await page.locator('#import-apply').isDisabled(), 'saving waits for the recovery file');
   await page.click('#import-cancel');
-  H.ok(await t.readDB() === before, 'cancelling writes nothing');
+  H.ok(await t.readDB() === before && !(await t.modalOpen()), 'cancelling writes nothing and closes the list');
 
-  H.section('apply, in natural file-name order');
+  H.section('save, in natural file-name order; converted is not the same as saved');
   await pick(t, ['chapter10.md', 'chapter2.md', 'chapter1.txt', 'notes.html', 'empty.md']);
   await waitDialog(t);
+  H.ok(/Ready for import \(not saved yet\)/.test(await page.locator('.batch-summary').innerText()) && !/Saved to library/.test(await page.locator('.batch-summary').innerText()), 'before saving, nothing is called saved');
   await t.recover();
-  t.dialogs.length = 0;
-  await t.applyAndWait();
+  await page.click('#import-apply');
+  await finished();
   const after = await t.readBooks();
   const added = after.slice(left.books.length);
   H.ok(JSON.stringify(after.slice(0, left.books.length)) === JSON.stringify(JSON.parse(before).books), 'the existing books are untouched');
-  H.ok(added.map(b => b.title).join('|') === 'chapter1|Second|Tenth|From HTML'.replace('chapter1', 'chapter1'), 'files go in as chapter1, chapter2, chapter10, then notes (not 1, 10, 2): ' + added.map(b => b.title).join(' | '));
+  H.ok(added.map(b => b.title).join('|') === 'chapter1|Second|Tenth|From HTML', 'files go in as chapter1, chapter2, chapter10, then notes (not 1, 10, 2): ' + added.map(b => b.title).join(' | '));
   H.ok(added[2].chapters.length === 2 && added[1].chapters.length === 1 && added[3].chapters.length === 2, 'each is split into chapters on its headings like a single import (' + added.map(b => b.chapters.length).join(', ') + ')');
   H.ok(new Set(after.map(b => b.id)).size === after.length, 'every book has its own fresh id');
   H.ok(new Set(added.map(b => b.spine)).size > 1, 'the new books do not all share one spine colour');
-  H.ok(t.dialogs.some(m => /Imported 4 books/.test(m)), 'success reported only after the write: ' + t.dialogs.join(' | '));
+  H.ok((await statusOf('chapter10.md')) === 'Saved to library' && (await statusOf('empty.md')) === 'Failed conversion', 'after the write the saved ones say so, the failed one still says failed');
+  H.ok(/5 files selected, 5 accounted for/.test(await page.locator('#import-body').innerText()), 'the closing summary accounts for every file');
   H.ok(await page.evaluate(() => window.__pwned === undefined) && !added.some(b => b.chapters.some(c => /<script|onerror/i.test(c.content))), 'the hostile HTML file ran nothing and left no active markup');
+  await page.click('#import-cancel');
 
-  H.section('choosing which of them');
+  H.section('choosing which of them: untick, and only the rest is saved');
   await t.open(left);
   await pick(t, ['chapter10.md', 'chapter2.md', 'chapter1.txt']);
   await waitDialog(t);
-  await t.mode('selected');
-  H.ok(await page.locator('.import-pick input:checked').count() === 0 && await page.locator('#import-apply').isDisabled(), 'selection starts empty, so nothing is imported by accident');
-  await page.locator('.import-pick input').nth(1).check();
-  await t.recover(); await t.applyAndWait();
+  H.ok(await page.locator('.inv-table tbody input[type=checkbox]:checked').count() === 3, 'usable files start ticked');
+  await page.locator('.inv-table tbody input[type=checkbox]').nth(0).uncheck();
+  await page.locator('.inv-table tbody input[type=checkbox]').nth(2).uncheck();
+  H.ok((await statusOf('chapter1.txt')) === 'Skipped by you', 'an unticked file is "Skipped by you"');
+  await t.recover(); await page.click('#import-apply'); await finished();
   const sel = await t.readBooks();
   H.ok(sel.length === left.books.length + 1 && sel[sel.length - 1].title === 'Second', 'only the ticked book was added');
+  H.ok((await statusOf('chapter1.txt')) === 'Skipped by you' && (await statusOf('chapter2.md')) === 'Saved to library', 'the skipped file is still reported as skipped after saving');
+  await page.click('#import-cancel');
 
-  H.section('a failed write changes nothing');
+  H.section('a failed write changes nothing, and can be retried');
   await t.open(left);
   const pre = await t.readDB();
   await pick(t, ['chapter10.md', 'chapter2.md']);
@@ -74,6 +88,9 @@ const waitDialog = async t => { for (let i = 0; i < 100; i++) { if (await t.moda
   await page.waitForFunction(() => /could not be saved/.test(document.querySelector('#import-status').textContent));
   await t.fixWrites();
   H.ok(await t.readDB() === pre && await t.cards() === left.books.length, 'storage and the library on screen are unchanged');
+  H.ok((await statusOf('chapter2.md')) === 'Ready for import (not saved yet)', 'the files are still listed as ready, not saved');
+  await page.click('#import-apply'); await finished();
+  H.ok((await t.readBooks()).length === left.books.length + 2, 'the same dialog saves them once writes work again');
   await page.click('#import-cancel');
 
   H.section('an empty library needs no recovery file; nothing usable is said plainly');
@@ -81,12 +98,15 @@ const waitDialog = async t => { for (let i = 0; i < 100; i++) { if (await t.moda
   await pick(t, ['chapter2.md', 'chapter1.txt']);
   await waitDialog(t);
   H.ok(/nothing to back up/.test(await page.locator('#import-body').innerText()) && await page.locator('#import-apply').isEnabled(), 'no recovery step for an empty library');
-  await t.applyAndWait();
+  await page.click('#import-apply'); await finished();
   H.ok((await t.readBooks()).length === 2, 'both imported');
-  t.dialogs.length = 0;
+  await page.click('#import-cancel');
   await pick(t, ['photo.png', 'backup.json']);
   await waitDialog(t);
-  H.ok(t.dialogs.some(m => /Nothing could be imported from these 2 files/.test(m) && /photo\.png/.test(m)) && !(await t.modalOpen()), 'if none are usable it says why for each file and opens nothing');
+  H.ok(await t.modalOpen() && (await page.locator('#import-apply').innerText()) === 'Finish', 'if none are usable the list still opens, so each file can be read, and offers Finish');
+  await page.click('#import-apply'); await finished();
+  H.ok(/2 files selected, 2 accounted for/.test(await page.locator('#import-body').innerText()) && /0 books saved/.test(await page.locator('#import-body').innerText()), 'and the summary says nothing was saved');
+  await page.click('#import-cancel');
 
   H.section('one file still works exactly as before');
   await t.open(left);
@@ -107,12 +127,13 @@ const waitDialog = async t => { for (let i = 0; i < 100; i++) { if (await t.moda
   await pick(t, many);
   await waitDialog(t);
   const readMs = Date.now() - t0;
-  H.ok(/60 books found in 60 files/.test(await page.locator('#import-body').innerText()), '60 files read and previewed in ' + readMs + ' ms');
+  H.ok(await page.locator('.inv-table tbody tr').count() === 60 && /Ready for import[^\n]*\s*60/.test((await page.locator('.batch-summary').innerText()).replace(/\n/g, ' ')), '60 files read and listed in ' + readMs + ' ms');
   const box = await page.locator('#import-modal .modal-card').boundingBox();
   H.ok(box.x >= 0 && box.x + box.width <= 390 && await page.evaluate(() => document.documentElement.scrollWidth <= 390), 'the dialog fits a 390 px screen');
-  await t.recover(); await t.applyAndWait();
+  H.ok(await page.evaluate(() => { const w = document.querySelector('.inv-scroll'); return w.scrollWidth <= w.clientWidth + 1; }), 'the file list does not scroll sideways at 390 px (one card per file)');
+  await t.recover(); await page.click('#import-apply'); await finished();
   const v2 = JSON.parse((await t.readV2()).json);
-  H.ok(v2.books.length === left.books.length + 60 && /Book file1\.md|file1/.test(v2.books[left.books.length].title) && /file60/.test(v2.books[v2.books.length - 1].title), 'all 60 were saved in the new storage, in order (' + v2.books.length + ' books)');
+  H.ok(v2.books.length === left.books.length + 60 && /file1/.test(v2.books[left.books.length].title) && /file60/.test(v2.books[v2.books.length - 1].title), 'all 60 were saved in the new storage, in order (' + v2.books.length + ' books)');
 
   H.ok(t.errors.length === 0, 'no console errors' + (t.errors.length ? ': ' + t.errors.join(' | ').slice(0, 200) : ''));
   await t.close(); H.finish();
