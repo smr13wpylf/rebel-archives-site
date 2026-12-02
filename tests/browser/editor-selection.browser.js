@@ -86,7 +86,7 @@ const READ = () => {
   H.ok(await reading() === 'Alpha one. Beta two.[^1:first existing] Gamma [^2:Between the two]three. | Delta four, echo five.[^3:second existing] | Foxtrot six ends.', 'it becomes note 2 and the old second note becomes 3');
   const panel = await page.locator('#notes-panel .note-text').allInnerTexts();
   H.ok(panel.join('|') === 'first existing|Between the two|second existing', 'the notes panel lists them in reading order: ' + panel.join(' | '));
-  await caret(0, 'Alpha one', 'before');
+  await page.locator('#editor').click(); await page.keyboard.press('Control+Home');    // a real user action: the one thing allowed to put the caret at the very start
   await addNote('Very first');
   H.ok((await reading()).startsWith('Alpha one. Beta two.') === false && (await reading()).startsWith('[^1:Very first]Alpha one.'), 'a note placed deliberately at the start of the chapter is note 1');
   H.ok((await page.locator('#editor sup.note-ref').allInnerTexts()).join('') === '1234', 'and the four markers are numbered 1, 2, 3, 4 in order');
@@ -180,6 +180,54 @@ const READ = () => {
     const imgAt = await page.evaluate(() => { const i = document.querySelector('#editor img'); return { src: i.getAttribute('src').slice(0, 15), before: (i.previousSibling && i.previousSibling.data || '').slice(-6), block: Array.from(document.getElementById('editor').children).indexOf(i.closest('p,h2,blockquote')) }; });
     H.ok(/^data:image\//.test(imgAt.src) && imgAt.block === 0 && /Gamma[\s\u00a0]$/.test(imgAt.before), 'a photo goes in at the caret, after the file picker had taken focus, as an embedded picture' + tag);
   }
+
+  /* ---------------------------------------------------------------- */
+  H.section('selection reads that go wrong, at each moment an iPad might do it');
+  // Emulation by changing what the app READS (the selection reports "start of chapter"), never where focus is:
+  // moving the selection into the editor would steal focus from the dialog and fool the driver.
+  const badReads = when => page.evaluate(w => {
+    const ed = document.getElementById('editor');
+    if (!window.__badInstalled) {
+      window.__badInstalled = true; window.__bad = false;
+      const orig = Selection.prototype.getRangeAt;
+      Selection.prototype.getRangeAt = function (i) { if (window.__bad) { const r = document.createRange(); r.setStart(ed, 0); r.collapse(true); return r; } return orig.call(this, i); };
+    }
+    const on = () => { window.__bad = true; };
+    if (w === 'the first touch') document.addEventListener('pointerdown', on, true);       // document capture: before the toolbar's own handler
+    if (w === 'the tap lands') document.querySelector('.toolbar').addEventListener('mouseup', on);
+    if (w === 'the editor blurs') ed.addEventListener('focusout', on);
+    if (w === 'the dialog opens') document.getElementById('note-modal-text').addEventListener('focus', on);
+  }, when);
+  for (const when of ['the first touch', 'the tap lands', 'the editor blurs', 'the dialog opens']) {
+    await t.open(lib); await open(0);
+    await caret(1, 'echo ');
+    await new Promise(r => setTimeout(r, 60));                                           // selectionchange is delivered
+    await badReads(when);
+    await addNote('Despite a bad read at ' + when);
+    H.ok((await reading()).includes('Delta four, echo [^2:Despite a bad read at ' + when + ']five.'), 'the selection reads as "start of chapter" from ' + when + ' on, and the note still goes where the caret was');
+  }
+
+  H.section('a browser that reports the wrong active element');
+  await t.open(lib); await open(0);
+  await page.evaluate(() => Object.defineProperty(document, 'activeElement', { get() { return document.body; }, configurable: true }));   // never the editor
+  await caret(1, 'echo ');
+  await new Promise(r => setTimeout(r, 60));
+  await addNote('Active element lies');
+  H.ok((await reading()).includes('Delta four, echo [^2:Active element lies]five.'), 'if document.activeElement never says "editor", the caret inside the editor is still believed');
+
+  H.section('the Range or the DOM changes while the dialog is open');
+  await t.open(lib); await open(0);
+  await caret(0, 'Gamma ');
+  await page.click('#btn-note');
+  await page.evaluate(() => { const tn = Array.from(document.querySelector('#editor p').childNodes).find(n => n.nodeType === 3 && /Gamma/.test(n.data)); tn.insertData(0, 'XX'); });   // text inserted EARLIER in the same node
+  await page.fill('#note-modal-text', 'Shifted'); await page.click('#note-modal-save');
+  H.ok((await reading()).includes('XX Gamma [^2:Shifted]three.') || (await reading()).includes('Gamma [^2:Shifted]three.'), 'text inserted before the caret moves the Range with its words, so the note still follows "Gamma "');
+  await t.open(lib); await open(0);
+  await caret(0, 'Gamma ');
+  await page.click('#btn-note');
+  await page.evaluate(() => { const p = document.querySelector('#editor p'); p.innerHTML = p.innerHTML; });   // every node in the paragraph replaced: the Range collapses
+  await page.fill('#note-modal-text', 'Rebuilt'); await page.click('#note-modal-save');
+  H.ok((await reading()).includes('Gamma [^2:Rebuilt]three.'), 'if the nodes are REPLACED the Range collapses; the character offset recorded alongside it puts the note back');
 
   /* ---------------------------------------------------------------- */
   H.section('a caret from another chapter is never reused');

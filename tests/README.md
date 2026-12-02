@@ -16,6 +16,7 @@ named application directories, not `tests/`).
 | `store.test.js` | Node | record layout: split/join/diff, byte-identical backup, 2,000-step simulation |
 | `device/serve.test.js` | Node | the device server serves only what it should |
 | `browser/editor-selection.browser.js` | Playwright | footnotes and toolbar tools act at the caret (natively, under WebKit's focus behaviour, with touch); numbering; save/reload/export/backup round trip |
+| `browser/diag.browser.js` | Playwright | the local caret diagnostics: off by default, the three moments in order, positions only, no network |
 | `browser/storage-legacy.browser.js` | Playwright | the original storage is unchanged |
 | `browser/storage-v2.browser.js` | Playwright | the new storage: off by default, atomic, two tabs, stale builds, quota |
 | `browser/privacy.browser.js` | Playwright | remote images are not fetched; embedded ones are |

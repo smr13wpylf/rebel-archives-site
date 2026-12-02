@@ -31,6 +31,7 @@ js/compare.js        read-only library comparison; pure, runs in Node too
 js/merge.js          merge planning and restore validation; pure, runs in Node too
 js/store.js          record layout (split/join/diff) for the new storage; pure, runs in Node too
 js/storage-v2.js     the experimental separate-record storage; off by default
+js/diag.js           optional local caret diagnostics (?diag=1); positions only, no network
 tests/               fixtures, engine and browser suites (never published)
 css/styles.css       all styling, themed with CSS custom properties
 sw.js                service worker: network first, cache as offline fallback
@@ -79,6 +80,7 @@ behaviour is a regression, however much cleaner it reads.
   such limit but is experimental, off by default, **one-way**, and must never be
   used to migrate an existing library without the owner's explicit approval and a
   real-device test (D-017). It never touches the original database.
+- The caret is committed once at the first toolbar contact (`beginTool`) and nothing read later may replace it; do not go back to "take the live selection when asked" (D-019). Platform behaviour that cannot be reproduced here (iPad Safari) is **unverified until the device confirms it**: say so.
 - Any tool that changes the editor must call `restoreSelection()` first (and insert through a Range captured *before* any dialog or picker opens), never `editor.focus()` alone: focusing a contenteditable with no selection puts the caret at the start of the chapter (D-019).
 - Images in chapters must be embedded (`data:`): the policy refuses remote ones
   (D-018).

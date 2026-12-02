@@ -6,6 +6,9 @@
 (function () {
   'use strict';
 
+  // js/diag.js is optional and off by default; if it is missing the app must not notice.
+  var RebelDiag = window.RebelDiag || { enabled: false, log: function () {}, snapshot: function () {}, attach: function () {} };
+
   var STORAGE_KEY = 'rebelArchives.studio.v1';
   var SAVE_DEBOUNCE_MS = 700;
 
@@ -526,30 +529,135 @@
      remembered, and every tool puts it back before it acts. A Range stays valid
      however focus moves, which a live selection does not. */
 
-  var savedRange = null;
+  /* Three pieces of state, each answering a different question:
+       lastRange    where the person last had the caret, learned continuously
+       bookmark     the position committed at the first sign of a tool being used
+       interacting  a tool or dialog has begun, so the selection is no longer the
+                    person's: whatever it reads now is a side effect of the tap
+
+     The first version of this simply took the live selection every time it was
+     asked ("freshest wins"). That fails if the platform resets the selection to the
+     start of the chapter at any moment before the last read: the correct position
+     is then overwritten by the reset. So the position is committed ONCE, at the
+     earliest event (touch, pointer or mouse contact with the toolbar, before any
+     blur), and nothing read after that may replace it. */
+
+  var lastRange = null;
+  var bookmark = null;          // { range, offset }
+  var interacting = false;
 
   function rangeIsInEditor(r) {
     return !!r && editor.contains(r.startContainer) && editor.contains(r.endContainer);
   }
 
-  function rememberSelection() {
-    var sel = window.getSelection();
-    if (!sel || !sel.rangeCount) return;
-    var r = sel.getRangeAt(0);
-    if (rangeIsInEditor(r)) savedRange = r.cloneRange();
+  /* Is this caret the very first position in the chapter? Cheap: looks only at
+     what precedes it on the way up to the editor. */
+  function atVeryStart(r) {
+    var n = r.startContainer;
+    if (n.nodeType === 3 && r.startOffset > 0) return false;
+    if (n.nodeType !== 3) {
+      for (var i = 0; i < r.startOffset; i++) {
+        var c = n.childNodes[i];
+        if (c.nodeType === 1 || (c.nodeType === 3 && c.data.length)) return false;
+      }
+    }
+    while (n && n !== editor) {
+      for (var p = n.previousSibling; p; p = p.previousSibling) {
+        if (p.nodeType === 1 || (p.nodeType === 3 && p.data.length)) return false;
+      }
+      n = n.parentNode;
+    }
+    return true;
   }
 
-  function rememberedRange() {
-    return rangeIsInEditor(savedRange) ? savedRange.cloneRange() : null;
+  /* The caret as a character offset from the start of the text: a second witness
+     that does not depend on a Range surviving whatever happens to the DOM. */
+  function textOffsetOf(r) {
+    var pre = document.createRange();
+    pre.selectNodeContents(editor);
+    pre.setEnd(r.startContainer, r.startOffset);
+    return pre.toString().length;
+  }
+
+  function rangeAtOffset(n) {
+    var walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
+    var seen = 0, node, r = document.createRange();
+    while ((node = walker.nextNode())) {
+      if (seen + node.data.length >= n) {
+        var marker = node.parentElement && node.parentElement.closest('sup.note-ref');
+        if (marker && n > seen) { r.setStartAfter(marker); }   // a marker's own digits are not a place to put a caret
+        else r.setStart(node, n - seen);
+        r.collapse(true);
+        return r;
+      }
+      seen += node.data.length;
+    }
+    return null;
+  }
+
+  /* Learn the caret from the live selection. `source` says why we are looking:
+     'user' (they just touched or typed in the editor) is always believed; anything
+     else is not allowed to replace a real position with "the very start" (the
+     signature of a platform reset), nor to change anything once a tool has begun. */
+  function learn(source) {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) { if (RebelDiag.enabled) RebelDiag.log('learn(' + source + '): no selection'); return; }
+    var r = sel.getRangeAt(0);
+    if (!rangeIsInEditor(r)) return;
+    if (source !== 'user') {
+      if (interacting) { if (RebelDiag.enabled) RebelDiag.log('learn(' + source + '): ignored, a tool is in progress'); return; }
+      if (atVeryStart(r) && lastRange && !atVeryStart(lastRange)) {
+        if (RebelDiag.enabled) RebelDiag.log('learn(' + source + '): REFUSED a move to the very start of the chapter that no touch or key asked for');
+        return;
+      }
+    }
+    lastRange = r.cloneRange();
+  }
+
+  function rememberSelection() { learn('selectionchange'); }
+
+  function commitBookmark() {
+    bookmark = rangeIsInEditor(lastRange)
+      ? { range: lastRange.cloneRange(), offset: textOffsetOf(lastRange), wasText: lastRange.startContainer.nodeType === 3 }
+      : null;
+  }
+
+  /* A Range is live: text inserted earlier in the paragraph moves it along with
+     its words, which is right. But if the node it sat in is REPLACED it collapses to
+     the parent element and no longer means anything. Only then is the character
+     offset (a second witness, recorded at the same moment) used to rebuild it. */
+  function resolveRange(range, offset, wasText) {
+    if (rangeIsInEditor(range) && (!wasText || range.startContainer.nodeType === 3)) return range.cloneRange();
+    var rebuilt = offset >= 0 ? rangeAtOffset(offset) : null;
+    if (RebelDiag.enabled) RebelDiag.log('Range lost its anchor; rebuilt from offset ' + offset + ': ' + (rebuilt ? 'ok' : 'not possible'));
+    return rebuilt;
+  }
+
+  /* A tool is about to act (or a dialog is about to take focus). Commit the
+     position first; from now on only the person touching the editor can change it. */
+  function beginTool(why) {
+    if (interacting) return;
+    // Not gated on document.activeElement: whether a given iPad reports the editor as active is exactly
+    // what is in doubt. A selection that is INSIDE the editor is the evidence that matters.
+    learn('tool-start');
+    commitBookmark();
+    interacting = true;
+    if (RebelDiag.enabled) RebelDiag.snapshot('tool begins: ' + why);
+  }
+
+  function finishTool() { interacting = false; bookmark = null; }
+
+  /* The best position to act at: the committed Range if it still anchors where it
+     did, else rebuilt from the offset, else the last learned caret. */
+  function bestRange() {
+    if (bookmark) return resolveRange(bookmark.range, bookmark.offset, bookmark.wasText);
+    return !interacting && rangeIsInEditor(lastRange) ? lastRange.cloneRange() : null;
   }
 
   /* Focus the editor and put the caret back. preventScroll: focusing must not
      jump a long chapter to the top. Returns false if there was nothing to restore. */
   function restoreSelection() {
-    // If the editor still has the live selection it is the freshest truth; selectionchange is
-    // asynchronous, so what was remembered may be one move behind.
-    if (document.activeElement === editor) rememberSelection();
-    var r = rememberedRange();
+    var r = bestRange();
     editor.focus({ preventScroll: true });
     if (!r) return false;
     var sel = window.getSelection();
@@ -633,6 +741,7 @@
     noteModal.hidden = true;
     noteSession = null;
     restoreSelection();   // cancelling must leave the caret where it was
+    finishTool();
   }
 
   function saveNoteEditor() {
@@ -664,21 +773,26 @@
 
   function insertNote() {
     if (!noteModal.hidden) return;
-    rememberSelection();                    // before the dialog takes focus
-    var where = rememberedRange();          // a copy: the dialog cannot disturb it
+    beginTool('note');                      // before the dialog takes focus (a no-op if the toolbar already did)
+    var where = bestRange();                // a copy: the dialog cannot disturb it
+    var whereOffset = bookmark ? bookmark.offset : -1, whereWasText = !!(bookmark && bookmark.wasText);
+    if (RebelDiag.enabled) RebelDiag.snapshot('note: position chosen', { chosen: where });
     openNoteEditor({
       title: 'New note',
       text: '',
-      onSave: function (text) { placeNote(text, where); }
+      onSave: function (text) { placeNote(text, where, whereOffset, whereWasText); }
     });
+    if (RebelDiag.enabled) RebelDiag.snapshot('note dialog is open');
   }
 
   /* Inserts at the caret the person had when they asked for the note, not at
      whatever the selection has become since. The DOM is changed first, through
      the Range, so nothing depends on where focus has wandered. */
-  function placeNote(text, where) {
+  function placeNote(text, where, whereOffset, whereWasText) {
     var marker = makeMarker(text);
-    var range = rangeIsInEditor(where) ? where : endOfChapterRange();
+    var range = where ? resolveRange(where, whereOffset, whereWasText) : null;   // re-checked now: the dialog was open a while
+    if (!range) range = endOfChapterRange();
+    if (RebelDiag.enabled) RebelDiag.snapshot('note: immediately before insertion', { inserting_at: range });
     range.collapse(false);                   // notes attach after the selection, like a citation
     range = intoNearestBlock(range);
     range.insertNode(marker);
@@ -688,8 +802,10 @@
     var sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(range);                     // caret just after the marker, ready to keep typing
-    savedRange = range.cloneRange();
+    lastRange = range.cloneRange();
+    finishTool();
     afterNoteChange();
+    if (RebelDiag.enabled) RebelDiag.snapshot('note: inserted', { marker_at: (function () { var r = document.createRange(); r.setStartBefore(marker); r.collapse(true); return r; }()) });
   }
 
   function editNote(marker) {
@@ -1046,6 +1162,7 @@
     findHits = [];
     findAt = -1;
     restoreSelection();   // back to where the caret was, not the top
+    finishTool();
   }
 
   $('#btn-find').addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -1167,16 +1284,19 @@
   }
 
   function insertImage() {
-    rememberSelection();
+    beginTool('photo');
     pickImage().then(function (file) {
       if (!file) return;
       return readImageFile(file, 1400, 1400, 0.85).then(function (dataUrl) {
         placeCaretForInsert();
         document.execCommand('insertHTML', false, '<img src="' + dataUrl + '" alt="">');
+        finishTool();
+        learn('user');
         scheduleSave();
         updateCounters();
       });
     }).catch(function (err) {
+      finishTool();
       alert('Could not insert that image: ' + err.message);
     });
   }
@@ -1280,7 +1400,7 @@
     var ch = getChapter(book, id);
     if (!ch) return;
     currentChapterId = id;
-    savedRange = null;     // a caret from the previous chapter means nothing here
+    lastRange = null; bookmark = null; interacting = false;   // a caret from the previous chapter means nothing here
     chapterTitleInput.value = ch.title;
     editor.innerHTML = safeChapterHTML(ch);
     // Replacing the text leaves a phantom caret at offset 0; that is not a place the person chose.
@@ -1420,11 +1540,14 @@
   /* ---------------- Formatting toolbar ---------------- */
 
   function exec(cmd, value) {
+    beginTool(cmd);
     restoreSelection();
     // No value means no argument. Passing null becomes the text "null": a scene break
     // used to be written as <hr id="null">.
     if (value === undefined) document.execCommand(cmd, false);
     else document.execCommand(cmd, false, value);
+    finishTool();
+    learn('user');         // what the command left behind is the person's caret again
     scheduleSave();
     refreshToolbarState();
   }
@@ -1446,6 +1569,7 @@
   }
 
   function setBlockStyle(tag) {
+    beginTool('paragraph style');
     restoreSelection();
     var sel = window.getSelection();
     var range = sel.rangeCount ? sel.getRangeAt(0) : null;
@@ -1469,7 +1593,8 @@
     after.setEnd(end.node, end.offset);
     sel.removeAllRanges();
     sel.addRange(after);
-    savedRange = after.cloneRange();
+    lastRange = after.cloneRange();
+    finishTool();
     scheduleSave();
     refreshToolbarState();
   }
@@ -1513,17 +1638,29 @@
   }
 
   document.addEventListener('selectionchange', function () {
-    if (document.activeElement === editor) { rememberSelection(); refreshToolbarState(); }
+    learn('selectionchange');              // ignored unless the selection is inside the editor
+    if (document.activeElement === editor) refreshToolbarState();
   });
 
-  // Leaving the editor: record the caret in the same instant, not when selectionchange gets round to it.
-  editor.addEventListener('blur', rememberSelection);
+  RebelDiag.attach({ editor: editor, state: function () { return { lastRange: lastRange, bookmark: bookmark, interacting: interacting }; } });
 
-  // On a touch screen the first sign of a toolbar tap is a touch or pointer event, before any blur.
-  ['pointerdown', 'touchstart', 'mousedown'].forEach(function (type) {
-    $('.toolbar') && $('.toolbar').addEventListener(type, function () {
-      if (document.activeElement === editor) rememberSelection();
-    }, { capture: true, passive: true });
+  // Leaving the editor: the selection may already be a side effect of the leaving, so this only
+  // learns when no tool has begun, and never accepts an unexplained jump to the start.
+  editor.addEventListener('blur', function () { learn('blur'); });
+
+  // The first sign of a toolbar tap. Touch, pointer and mouse contact all arrive before any blur.
+  // Whichever comes first commits the position; later ones find a tool already in progress.
+  var toolbarEl = $('.toolbar');
+  ['touchstart', 'pointerdown', 'mousedown'].forEach(function (type) {
+    toolbarEl.addEventListener(type, function () { beginTool(type + ' on the toolbar'); }, { capture: true, passive: true });
+  });
+
+  // The person touching or typing in the editor is the one thing that can move the caret again.
+  ['touchstart', 'pointerdown', 'mousedown', 'keydown'].forEach(function (type) {
+    editor.addEventListener(type, function () { finishTool(); }, { capture: true, passive: true });
+  });
+  ['touchend', 'pointerup', 'mouseup', 'keyup'].forEach(function (type) {
+    editor.addEventListener(type, function () { setTimeout(function () { learn('user'); }, 0); }, { capture: true, passive: true });
   });
 
   /* ---------------- Editor events ---------------- */

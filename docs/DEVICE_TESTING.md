@@ -64,6 +64,38 @@ On a **fresh** address (a different port, e.g. `node tests/device/serve.js 8081`
 - [ ] Type in a chapter: it saves quickly.
 - [ ] Settings → Safari → Advanced → Website Data (or the Home Screen app's storage): note the space this origin uses.
 
+## E0. Find the footnote cause with diagnostics
+
+Repair 1 failed on the iPad; repair 2 is unverified. This records what the iPad does so
+the cause is known, not guessed. **Use a synthetic book.** The log holds positions only
+and never leaves the device, but check it before sending anyway.
+
+1. Open `…/index.html?diag=1`. A dark panel appears at the bottom.
+2. Open a book with three paragraphs. Tap **Clear** on the panel.
+3. **Case A, plain tap.** Tap in the middle of a word in paragraph 2. Tap `a¹`, type any
+   note, tap **Save**. Note where the marker landed.
+4. **Case B, keyboard up then down.** Tap in paragraph 3, dismiss the keyboard with the
+   keyboard-hide key, tap `a¹`, type, **Save**.
+5. **Case C, a selection.** Long-press a word in paragraph 1 to select it. Tap `a¹`,
+   type, **Save**.
+6. Tap **Snapshot**, then **Save file** (or **Copy**, then paste into a note to yourself).
+7. Send the file plus, **for each case, where you tapped and where the marker landed**
+   ("paragraph 2, after the word *middle*" and "landed at the very start").
+
+What the log answers:
+
+| Look for | It tells us |
+| --- | --- |
+| `LIVE selection` vs `last learned` at **tool begins** | whether the selection had already been reset by the first touch |
+| `committed mark` at **note dialog is open** | whether the position survived the dialog opening |
+| `active=` on the events | whether iPadOS reports the editor as the active element |
+| the order of `touchstart / pointerdown / mousedown / focusout / selectionchange / click` | the real event order and timing |
+| `REFUSED a move to the very start` | a reset that repair 2 caught |
+| `Range lost its anchor` | the Range collapsed and the offset was used |
+| `chosen` / `inserting_at` / `marker_at` | whether the position changed between choosing and inserting |
+
+Turn it off with **Turn off** or `?diag=0`.
+
 ## E. Footnotes and the toolbar, on the iPad
 
 The footnote repair (D-019) is tested in Chromium only. These steps confirm it on the

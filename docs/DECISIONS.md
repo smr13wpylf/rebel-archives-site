@@ -6,7 +6,24 @@ writes the next line of code.
 
 ---
 
-## D-019 · The editor remembers the caret, and every tool puts it back — 2026-12-02
+## D-019 · The editor remembers the caret, and every tool puts it back — 2026-12-02 (repair 1 failed on iPad; repair 2 unverified)
+
+**Status (amended).** Repair 1 (below) **failed on iPad Safari 27.2**: both test
+footnotes still landed at the start. Its tests were Chromium-only, including a WebKit
+emulation that shared the repair's own assumption, so they could not catch a different
+failure. Reading the code again found a real flaw: every path took "freshest wins", so a
+platform reset of the selection at *any* moment before the last read overwrote the
+correct caret (reproduced in Chromium by changing what the app reads). **Repair 2:** the
+position is committed once, at the first toolbar contact (touch, pointer or mouse, all
+before any blur), with its character offset as a second witness; nothing read afterwards
+replaces it; a move to the very start of the chapter that no touch or key asked for is
+refused and logged; learning no longer depends on `document.activeElement`. **This is a
+plausible fix for a flaw that exists, not a demonstrated fix for the iPad's cause.** The
+optional local diagnostic mode (`?diag=1`, positions only, nothing leaves the device,
+`js/diag.js`) exists so the cause is established on the device. See
+[DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md#manual-ipad-finding--footnotes-landed-at-the-top-of-the-chapter).
+**Rule going forward:** a platform behaviour that cannot be reproduced here is not
+"fixed" until the device confirms it; say "unverified" in the commit and the report.
 
 **Bug (found on iPad).** A new footnote was always inserted at the start of the
 chapter. Reproduced in desktop Chromium as well. **Cause:** the note dialog's textarea

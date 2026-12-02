@@ -115,13 +115,57 @@ distribution.
 
 ## Manual iPad finding — footnotes landed at the top of the chapter
 
-Found during manual iPad testing (not by the automatic checks): **a new footnote was
-always inserted at the beginning of the chapter, wherever the cursor was.** Reproduced
-and repaired; see [STATUS.md](STATUS.md) and [D-019](DECISIONS.md). It also
-reproduced in desktop Chromium, so it was not a Safari-only bug. The repair is tested
-in Chromium, including an emulation of WebKit's behaviour, and in emulated Chromium
-touch. **It has not yet been confirmed on the iPad.** The steps are in
-[DEVICE_TESTING.md](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad).
+Found during manual iPad testing: **a new footnote was always inserted at the beginning
+of the chapter, wherever the cursor was.**
+
+**Repair 1 (commit `8bff4b9`) FAILED on iPad Safari 27.2:** both test footnotes still
+appeared at the start. It had passed in Chromium, including an emulation of "WebKit
+resets the caret when the editor is focused". **That emulation shared the assumption
+behind the repair, so it could not have caught a different failure.** The earlier
+report said the repair was "tested"; it was tested only in Chromium, and the wording
+should have said so more loudly.
+
+### The five questions, and what is and is not established
+
+| Question | Established here (Chromium, code reading) | Only the iPad can say |
+| --- | --- | --- |
+| **1. Did `rememberSelection()` overwrite a correct selection when the toolbar was tapped?** | **A design flaw in repair 1, yes.** Five call sites all took "freshest wins": the toolbar touch, the blur handler, `selectionchange`, `insertNote()` and `restoreSelection()` each *replaced* the remembered caret with the live selection at that instant. If the platform has reset the selection to the chapter start by the time any of them runs, the correct position is overwritten, which produces exactly the reported symptom. Reproduced: with selection reads reporting "start of chapter" from the first touch, or from the moment the tap lands, the shipped code put the note at the start (2 of 4 timings). | Whether that is what happened on the iPad. |
+| **2. Does `document.activeElement` reliably identify the editor on iPadOS?** | Repair 1 *gated* its learning on `activeElement === editor`. If an iPad reports otherwise, nothing would have been remembered. Repair 2 no longer depends on it (a selection *inside the editor* is the evidence); tested with `activeElement` forced to `body`. | What iPadOS reports. Every diagnostic line records `active=`. |
+| **3. Do `blur`, `touchstart`, `pointerdown` and `selectionchange` occur in a different order on Safari?** | In Chromium a tap on the button gives pointerdown → mousedown → pointerup → mouseup → click, then focusout. Repair 2 commits at the *first* of touchstart/pointerdown/mousedown on the toolbar and refuses unexplained jumps to the start whatever the order. | The real order and timing. The log records every event with milliseconds. |
+| **4. Does a cloned Range change when the editor DOM is updated?** | Yes, as the DOM specification says, and tested: text inserted earlier in the node moves the Range with its words (correct); if the node it sat in is **replaced**, it collapses to the parent element and is meaningless. | WebKit is expected to follow the same rules; unverified. |
+| **5. Would a stable text offset or bookmark be more reliable?** | As a *second witness*, yes: repair 2 records the character offset at the same moment as the Range and rebuilds from it **only if the Range lost its anchor**. As the *primary*, no: an offset goes stale if text changes, where a Range moves correctly. | Which of Range, offset or live selection was right at each moment: the log lists all of them side by side. |
+
+### Repair 2 (this commit) — unverified on the iPad
+
+- The caret is **committed once**, at the first touch, pointer or mouse contact with the
+  toolbar (before any blur), together with its text offset.
+- Nothing read after that may replace it, and a move to the very start of the chapter
+  that no touch or key asked for is **refused** and logged.
+- Only the person touching or typing in the editor can move the caret again.
+
+This is a plausible fix for a flaw that *is* in the code. **It is not proof of the iPad's
+cause.** Diagnostics exist so the cause is established on the device, not inferred.
+
+### Local diagnostic mode
+
+Add `?diag=1` to the address (it is remembered on that device; `?diag=0` or the panel's
+**Turn off** removes it). A panel appears at the bottom and records, as positions only:
+the caret **when the toolbar is first touched**, **when the note dialog opens**,
+**immediately before insertion**, and **after**, with the live selection, the last
+learned position and the committed bookmark side by side, plus every touch, pointer,
+mouse, focus and selection event with its timing and the active element.
+
+- **Nothing leaves the device.** `diag.js` contains no network or sharing API (a test
+  asserts it); the log is in memory; **Copy** and **Save file** are the only exits, and
+  they are you.
+- **No manuscript text.** It never records chapter text, note text or what is typed
+  (printable keys appear as `char`). A test types distinctive strings and checks none
+  appear. Use a synthetic book anyway.
+- It does not change behaviour (the editor test suite runs with it on and off), and it
+  sits *below* dialogs so it cannot cover the Save button (a first version did, found
+  by its own test).
+
+Steps for the iPad: [DEVICE_TESTING.md §E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics).
 
 ## Investigation: 133 MB refused here, 170 MB accepted there
 
