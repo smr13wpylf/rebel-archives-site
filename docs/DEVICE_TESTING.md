@@ -212,6 +212,31 @@ of yours is involved.
    storage on iOS; a book made in one will not appear in the other. That is expected.)
 6. Tab icon in Safari: the app's icon (this one is embedded and should always show).
 
+## I. Word (.docx) import on the iPad
+
+The container tested this in Chromium only (D-020). Three things only the iPad can show: whether
+Safari can unzip (`DecompressionStream`), how a real selection of your documents converts, and
+memory. **Use a fresh test address (§G set-up) and do not touch your real library.** Your own
+Word files are fine to use: they are only read, and nothing leaves the device.
+
+1. **One file first.** Tap **Import**, choose a single small `.docx` from Files. **Expected:** a
+   preview "1 book found…", with a line "Carried over from the Word files: N pictures, N tables…".
+   If instead you see *"This browser cannot unzip files"*, that is the result: tell me, and stop.
+2. **Is it right?** Check the preview, then import it (download the recovery file, tick the box) and
+   open the book: chapters on its headings, bold/italic, lists, tables, pictures, links, footnotes.
+   Compare with the document in Word/Pages. **List anything that differs**, especially a document
+   saved by Word itself: that is the case the container could not test.
+3. **A batch.** Select 10 to 20 documents, then 100+, then your 241. **Expected:** a progress dialog
+   with the current file and "N converted · N could not be imported"; Cancel works; then a preview.
+   Note how long it took, whether Safari reloaded the page, and whether a "not converted yet" message
+   appeared (the app stops after ~96 MB of text and pictures; import the rest in a second batch).
+4. **Read the lists.** "Files not imported" and "files with parts that could not be converted" are
+   the honest account of what was lost. Send me the reasons (not the content) for any that surprise you.
+5. **Nothing changed.** Cancel at the preview, reload: the library is as it was. Your original files
+   are untouched either way.
+
+Report: iPad model and iOS, how many files, total time, any file that failed and the message shown.
+
 ## D. If something goes wrong
 
 - The app and the check page never delete anything outside their own origin.

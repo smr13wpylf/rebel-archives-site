@@ -31,7 +31,7 @@ const waitDialog = async t => { for (let i = 0; i < 100; i++) { if (await t.moda
   const body = await page.locator('#import-body').innerText();
   H.ok(/4 books found in 8 files/.test(body), 'four usable files are four books: ' + (body.match(/\d+ books? found[^.]*/) || [''])[0]);
   H.ok(/4 files not imported/.test(body), 'the other four are listed, not silently dropped');
-  H.ok(/empty\.md: empty/.test(body) && /backup\.json: a backup file/.test(body) && /photo\.png: not a Markdown, text or HTML file/.test(body) && /archive\.pdf: not a Markdown/.test(body), 'each with its own reason');
+  H.ok(/empty\.md: empty/.test(body) && /backup\.json: a backup file/.test(body) && /photo\.png: not a Word, Markdown, text or HTML file/.test(body) && /archive\.pdf: not supported yet/.test(body), 'each with its own reason');
   H.ok(await t.readDB() === before, 'nothing is written while the dialog is open');
   H.ok(await page.locator('#import-apply').isDisabled(), 'Import waits for the recovery file');
   await page.click('#import-cancel');

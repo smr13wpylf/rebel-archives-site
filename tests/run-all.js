@@ -14,6 +14,7 @@ const suites = [
   ['browser', 'browser/smoke.browser.js'],
   ['browser', 'browser/import.browser.js'],
   ['browser', 'browser/bulk-import.browser.js'],
+  ['browser', 'browser/docx.browser.js'],
   ['browser', 'browser/merge.browser.js'],
   ['browser', 'browser/restore.browser.js'],
   ['browser', 'browser/security.browser.js'],

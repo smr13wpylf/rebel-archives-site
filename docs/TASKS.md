@@ -11,6 +11,10 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remains is
 **verification on real hardware and decisions**, in this order:
 
+0. **Word import on the iPad** ([DEVICE_TESTING.md §I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)):
+   one file, a batch of 10-20, then the 241. Built and passing in Chromium (D-020); the iPad
+   (Safari's unzip support, real Word-saved documents, memory) is the open question. Proposed next,
+   not built: **D-021**, several documents as chapters of one book.
 1. **Finish the manual editor checks on the iPad**: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)
    has the status table. Confirmed so far (Run 3): a footnote lands at the tapped place for a
    collapsed caret. **Next: a long-press-selected word**, then numbering between notes,

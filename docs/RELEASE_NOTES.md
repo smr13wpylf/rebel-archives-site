@@ -13,7 +13,9 @@ nothing is sent anywhere.
 - **Bring libraries together safely.** Compare two libraries, import them as copies, **merge**
   chapter by chapter without ever losing a version, or **restore** a whole backup, each behind
   a preview and a recovery file you confirm you have saved.
-- **Bulk import.** Pick many Markdown, text or HTML files at once; each becomes its own book.
+- **Bulk import.** Pick many Markdown, text, HTML or **Word (.docx)** files at once; each becomes its own book.
+  Word files keep their headings (as chapters), formatting, lists, tables, links, pictures and footnotes,
+  convert on the device with a progress dialog, and are never modified.
 - **Footnotes land where you put them.** On iPad they were always inserted at the top of the
   chapter. Fixed.
 - **Imported files can no longer run code or phone home.** Chapter HTML from a backup or HTML

@@ -1,7 +1,7 @@
 /* Rebel Archives — offline service worker.
    Network first with the cache as the offline fallback; bump CACHE_VERSION when files change. */
 
-var CACHE_VERSION = 'rebel-archives-v26';
+var CACHE_VERSION = 'rebel-archives-v27';
 
 var SHELL = [
   './',
@@ -10,6 +10,7 @@ var SHELL = [
   './js/app.js',
   './js/compare.js',
   './js/merge.js',
+  './js/docx.js',
   './js/store.js',
   './js/storage-v2.js',
   './js/diag.js',

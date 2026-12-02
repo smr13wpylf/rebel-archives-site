@@ -4,7 +4,7 @@
 **Updated:** 2026-12-02 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v26.
+the previously approved version. `CACHE_VERSION` is v27.
 
 ## Start here (for a fresh session)
 
@@ -19,7 +19,7 @@ separate-record storage (S1, **off by default**, `?storage=v2`), device-testing 
 **The footnote/caret bug is fixed for a collapsed caret on the iPad (repair 2, Run 3);
 selected-word insertion and the other editor checks are still to confirm there.**
 `node tests/run-all.js` (see CLAUDE.md for the
-Playwright path) passes **17 suites** (Chromium only); `--scale` adds the 156 MB suites.
+Playwright path) passes **18 suites** (Chromium only); `--scale` adds the 156 MB suites.
 
 **Hard gates, do not cross without the owner:**
 - **S2** (migrating an existing library to the new storage): needs explicit approval *and*
@@ -28,6 +28,7 @@ Playwright path) passes **17 suites** (Chromium only); `--scale` adds the 156 MB
 - Never deploy to `main`; never put real library data in the repo or container.
 
 **Open work, in order** (details in [TASKS.md](TASKS.md)):
+0. **Owner: Word import on the iPad** ([DEVICE_TESTING.md §I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)): one file, a batch, then the 241. This is what unblocks the real consolidation. Then 1-4 below.
 1. **Owner: the remaining manual editor checks on the iPad**: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad) (selected-word note first, then numbering between notes, Cancel, hardware shortcut, the other tools, the heading-on-a-footnoted-paragraph case, reload/backup/import). `?diag=1` stays available if anything misbehaves ([§E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics)).
 2. Owner: re-run the device check page (tool v2) **on the iPad** at 91 and 156 MB; the
    iPad's original-storage edit time is the missing number.
@@ -61,6 +62,17 @@ silently dropped. It reuses the import dialog, so the preview, the recovery file
 write, the "pick which books" choice and the size warning all apply; a single file is
 untouched. 26 Chromium checks; **not yet tried on the iPad** (multi-select in the Files app).
 Backups are still imported one at a time (merge/restore need a decision per file).
+
+**Word (.docx) import** ([D-020](DECISIONS.md)). Single or bulk, in the same **Import**: each document
+becomes a book, split into chapters on its headings; formatting, lists, tables, links, pictures and
+footnotes come across; the file name titles the book when the document has no Title. A native converter
+(`js/docx.js`, no dependency; Mammoth evaluated and kept as the fallback) runs entirely on the device,
+one file at a time, with a progress dialog (current file, converted, failed, Cancel) and a stop at
+~96 MB so a big selection is imported in batches. Reuses the preview, selective import, recovery file
+and atomic write, and the HTML cleaner. **Chromium only so far:** 108 checks; 60 pandoc-made documents
+agree with Mammoth letter for letter; not yet tried on the iPad ([DEVICE_TESTING.md §I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)),
+**and never tried on a document saved by Word itself.** D-021 proposes "several documents as chapters
+of one book" (not built).
 
 **Phase 2.2b — merge and restore.** `js/merge.js` plus modes in the same dialog.
 

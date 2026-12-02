@@ -202,6 +202,21 @@
   </div>
 </div>
 
+<!-- ========== WORD IMPORT PROGRESS ========== -->
+<div id="progress-modal" class="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="progress-title">
+    <h2 class="modal-title" id="progress-title">Reading Word documents</h2>
+    <div id="progress-bar" class="goal-bar" role="progressbar" aria-valuemin="0" aria-valuenow="0" aria-label="Files read"><div id="progress-fill" class="goal-fill"></div></div>
+    <p id="progress-file" class="progress-file" role="status" aria-live="polite"></p>
+    <p id="progress-counts" class="compare-sub"></p>
+    <p class="compare-sub">Everything stays on this device. Nothing is saved until you confirm on the next screen, and your original files are never changed.</p>
+    <div class="modal-actions">
+      <span class="modal-spacer"></span>
+      <button id="progress-cancel" class="btn" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <!-- ========== NOTE EDITOR ========== -->
 <div id="note-modal" class="modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
@@ -220,6 +235,7 @@
 
 <script src="js/compare.js"></script>
 <script src="js/merge.js"></script>
+<script src="js/docx.js"></script>
 <script src="js/store.js"></script>
 <script src="js/storage-v2.js"></script>
 <script src="js/diag.js"></script>

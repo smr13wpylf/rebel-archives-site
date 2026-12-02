@@ -14,7 +14,7 @@ is *worth*, and the traps already fallen into.
 - Built: Library Manager (compare, import modes, merge, restore), imported-HTML security fix
   and remote-image block, storage seam (S0), separate-record storage (S1), device-testing
   tooling, editor caret/footnote repair, optional local caret diagnostics.
-- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **17 suites**;
+- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **18 suites**;
   `--scale` adds the 156 MB suites.
 
 ## How much to trust each thing
@@ -28,6 +28,7 @@ is *worth*, and the traps already fallen into.
 | Service worker + page policy + offline | tested over `http://127.0.0.1` (secure context): registers, caches 11 files, loads and saves offline | not tested | **not tested**; real HTTPS origin and Home Screen app untested ([§H](DEVICE_TESTING.md#h-https-the-service-worker-and-offline)). Home Screen `apple-touch-icon` refused by the policy in Chromium (D-018 addendum) |
 | Imported-HTML security, remote-image block | tested (29 hostile vectors; the page policy alone stopped every script with the cleaner off; both off = hijacked) | not tested | **not tested**; HTTPS + service worker under the policy **not tested anywhere** |
 | New storage (S1): saves, edits, aborts, two tabs, 156 MB | tested | **device check passed** (Runs 1-2) | **device check passed** (Run 1); v2 numbers not yet taken |
+| Word (.docx) import, single and bulk (D-020) | tested: 108 checks, 241 files in ~9 s, hostile and damaged files; 60 pandoc docs match Mammoth letter for letter. **No document saved by Word/Pages/Google Docs has been tried** | not tested | **not tested**; `DecompressionStream('deflate-raw')` in Safari unverified ([§I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)) |
 | Bulk import of several text files | tested (26 checks) | not tested | **unconfirmed** ([§F](DEVICE_TESTING.md#f-bulk-import-on-the-ipad)) |
 | Footnote lands at the caret | tested incl. emulations | not tested | **confirmed, collapsed caret** (Run 3); selected word **unconfirmed** |
 | Other toolbar tools at the caret, numbering between notes, Cancel, hardware shortcut | tested | not tested | **unconfirmed** ([DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)) |
@@ -39,6 +40,7 @@ the assistant ran none of the device tests).
 
 ## Open work, in order
 
+0. **Owner:** Word import on the iPad ([§I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)): the research collection is mostly `.docx`, so this is the gate to the real consolidation.
 1. **Owner:** remaining manual editor checks on the iPad: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)
    (selected word first).
 2. **Owner:** device check page v2 on the **iPad** at 91 and 156 MB, then "Find the

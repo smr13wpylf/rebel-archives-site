@@ -2228,14 +2228,91 @@
     return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
   }
 
-  function importMany(files) {
+  /* ---- Word (.docx) files ----
+     Converted by js/docx.js, one file at a time: each is read, converted and
+     released before the next is opened, so memory holds the books made so far
+     and one file, never the whole selection. Nothing is written until the
+     import dialog's confirm button; cancelling at any point changes nothing. */
+
+  var DOCX_BATCH_CHARS = 96 * 1024 * 1024;   // stop converting once this much text and pictures is held
+  var DOCX_MAX_FILE = 200 * 1024 * 1024;     // a single .docx larger than this is not read
+
+  function isDocxName(name) { return /\.(docx|docm)$/i.test(name); }
+
+  /* Why a file that is not importable cannot be, or '' when it may be. */
+  function unsupportedReason(file) {
+    var n = file.name;
+    if (/^~\$/.test(n)) return 'a Word temporary lock file (it exists only while the document is open), not a document.';
+    if (/\.doc$/i.test(n)) return 'an old-format Word file (.doc). Open it in Word, use Save As → Word Document (.docx), and import that.';
+    if (/\.(dotx|dotm)$/i.test(n)) return 'a Word template, not a document. Open it in Word and save it as a .docx.';
+    if (/\.(rtf|odt|pages|pdf)$/i.test(n)) return 'not supported yet. Save it as .docx (or Markdown) and import that.';
+    return '';
+  }
+
+  function readBytes(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(new Uint8Array(reader.result)); };
+      reader.onerror = function () { reject(new Error('Could not be read. Try copying it into the Files app first.')); };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  /* A converted document becomes a book through the same whitelist as every
+     other import, and its HTML goes through the same cleaner as everything
+     rendered (D-016), on top of the converter building only a fixed tag set. */
+  function bookFromDocx(res) {
+    var chapters = res.chapters.map(function (c) {
+      return { title: String(c.title || '').slice(0, 200), content: cleanHTML(c.content) };
+    });
+    return sanitizeBook({ title: String(res.title || '').slice(0, 200), chapters: chapters }, 0);
+  }
+
+  var progressModal = $('#progress-modal');
+  var progress = null;
+
+  function openProgress(total, onCancel) {
+    progress = {
+      total: total, cancelled: false,
+      title: $('#progress-title'), bar: $('#progress-fill'), file: $('#progress-file'), counts: $('#progress-counts'), cancel: $('#progress-cancel')
+    };
+    progress.cancel.disabled = false;
+    progress.cancel.textContent = 'Cancel';
+    progress.cancel.onclick = function () {
+      progress.cancelled = true;
+      progress.cancel.disabled = true;
+      progress.file.textContent = 'Stopping after this file…';
+      if (onCancel) onCancel();
+    };
+    progressModal.hidden = false;
+    return progress;
+  }
+
+  function updateProgress(done, name, ok, bad) {
+    if (!progress) return;
+    progress.bar.style.width = (progress.total ? Math.round(done / progress.total * 100) : 0) + '%';
+    progress.file.textContent = done >= progress.total ? 'Finishing…' : 'File ' + (done + 1) + ' of ' + progress.total + ': ' + name;
+    progress.counts.textContent = ok + ' converted · ' + bad + ' could not be imported';
+    $('#progress-bar').setAttribute('aria-valuenow', String(done));
+    $('#progress-bar').setAttribute('aria-valuemax', String(progress.total));
+  }
+
+  function closeProgress() { progressModal.hidden = true; progress = null; }
+
+  function importMany(files, singleName) {
     files = files.slice().sort(naturalByName);
-    var good = [], skipped = [], index = 0;
+    var good = [], skipped = [], notes = [], index = 0, ok = 0, held = 0;
+    var totals = { images: 0, tables: 0, notes: 0, links: 0 };
+    var hasWord = files.some(function (f) { return isDocxName(f.name); });
+    var prog = hasWord ? openProgress(files.length) : null;
 
     function skip(file, why) { skipped.push({ name: file.name, reason: why }); }
 
     function finish() {
+      closeProgress();
+      if (prog && prog.cancelled) { alert('Import cancelled. Nothing was changed.'); return; }
       if (!good.length) {
+        if (files.length === 1) { alert('"' + files[0].name + '" could not be imported.\n\n' + skipped[0].reason); return; }
         alert('Nothing could be imported from these ' + files.length + ' files.\n\n' +
           skipped.slice(0, 12).map(function (x) { return '• ' + x.name + ': ' + x.reason; }).join('\n') +
           (skipped.length > 12 ? '\n…and ' + (skipped.length - 12) + ' more' : ''));
@@ -2243,31 +2320,65 @@
       }
       // Every book was built while the library was the same size, so they would all share one spine colour.
       good.forEach(function (b, n) { b.spine = SPINE_COLORS[(db.books.length + n) % SPINE_COLORS.length]; });
-      openImportDialog(files.length + ' files', good, null, skipped);
+      openImportDialog(singleName || files.length + ' files', good, null, skipped, { notes: notes, totals: totals, wordFiles: hasWord });
     }
 
-    function next() {
+    function step() {
+      if (prog && prog.cancelled) { finish(); return; }
       if (index >= files.length) { finish(); return; }
       var file = files[index++];
+      updateProgress(index - 1, file.name, ok, skipped.length);
+      // Yield between files so the page can repaint and the Cancel button can be pressed.
+      setTimeout(function () { process(file).then(function () { ok = good.length; step(); }); }, 0);
+    }
+
+    // Always resolves: a failure is recorded against the file and the batch carries on.
+    function process(file) {
       var isBackup = /\.json$/i.test(file.name) || file.type === 'application/json';
       var isText = /\.(md|markdown|txt|text|html?)$/i.test(file.name) || /^text\//.test(file.type);
-      if (isBackup) { skip(file, 'a backup file. Import backups one at a time, because merging or restoring needs a choice.'); next(); return; }
-      if (!isText) { skip(file, 'not a Markdown, text or HTML file.'); next(); return; }
+      var baseName = file.name.replace(/\.[^.]+$/, '') || 'Imported book';
+      var why = unsupportedReason(file);
 
-      var reader = new FileReader();
-      reader.onerror = function () { skip(file, 'could not be read. Try copying it into the Files app first.'); next(); };
-      reader.onload = function () {
-        var raw = stripBOM(String(reader.result || ''));
-        var baseName = file.name.replace(/\.[^.]+$/, '') || 'Imported book';
-        if (!raw.trim()) { skip(file, 'empty.'); next(); return; }
-        var text = /<\s*(html|body|section|p|h[1-6]|div)\b/i.test(raw) ? htmlToMarkdown(raw) : raw;
-        var book = bookFromText(text, baseName);
-        if (book) good.push(book); else skip(file, 'no writing found.');
-        next();
-      };
-      reader.readAsText(file);
+      if (why) { skip(file, why); return Promise.resolve(); }
+      if (isBackup) { skip(file, 'a backup file. Import backups one at a time, because merging or restoring needs a choice.'); return Promise.resolve(); }
+
+      if (isDocxName(file.name)) {
+        if (file.size > DOCX_MAX_FILE) { skip(file, 'larger than ' + Math.round(DOCX_MAX_FILE / 1048576) + ' MB, which is more than this app reads at once.'); return Promise.resolve(); }
+        if (held > DOCX_BATCH_CHARS) { skip(file, 'not converted yet: this batch reached the size the app converts at once. Import the files from here on in another batch.'); return Promise.resolve(); }
+        return readBytes(file).then(function (bytes) {
+          return RebelDocx.convert(bytes, baseName);
+        }).then(function (res) {
+          if (res.empty) { skip(file, 'no readable text, pictures or tables in it.'); return; }
+          var book = bookFromDocx(res);
+          if (!book) { skip(file, 'no writing found.'); return; }
+          good.push(book);
+          book.chapters.forEach(function (c) { held += c.content.length; });
+          ['images', 'tables', 'notes', 'links'].forEach(function (k) { totals[k] += res.stats[k]; });
+          var w = RebelDocx.describeWarnings(res.stats);
+          if (w.length) notes.push({ name: file.name, items: w });
+        }).catch(function (err) {
+          skip(file, (err && (err.userMessage || err.message)) || 'could not be read.');
+        });
+      }
+
+      if (!isText) { skip(file, 'not a Word, Markdown, text or HTML file.'); return Promise.resolve(); }
+
+      return new Promise(function (resolve) {
+        var reader = new FileReader();
+        reader.onerror = function () { skip(file, 'could not be read. Try copying it into the Files app first.'); resolve(); };
+        reader.onload = function () {
+          var raw = stripBOM(String(reader.result || ''));
+          if (!raw.trim()) { skip(file, 'empty.'); resolve(); return; }
+          var text = /<\s*(html|body|section|p|h[1-6]|div)\b/i.test(raw) ? htmlToMarkdown(raw) : raw;
+          var book = bookFromText(text, baseName);
+          if (book) good.push(book); else skip(file, 'no writing found.');
+          resolve();
+        };
+        reader.readAsText(file);
+      });
     }
-    next();
+
+    step();
   }
 
   $('#import-file').addEventListener('change', function () {
@@ -2276,6 +2387,7 @@
     if (picked.length > 1) { importMany(picked); return; }
     var file = picked[0];
     if (!file) return;
+    if (isDocxName(file.name) || /^~\$/.test(file.name) || unsupportedReason(file)) { importMany(picked, file.name); return; }
     var reader = new FileReader();
 
     reader.onerror = function () {
@@ -2861,7 +2973,7 @@
     }
   }
 
-  function openImportDialog(fileName, books, parsed, skipped) {
+  function openImportDialog(fileName, books, parsed, skipped, extra) {
     var rawList = parsed ? rawListFromJSON(parsed) : null;
     var p = pendingImport = {
       fileName: fileName,
@@ -2893,6 +3005,21 @@
       skipped.slice(0, 50).forEach(function (x) { skipBox.appendChild(el('div', 'compare-chapter', x.name + ': ' + x.reason)); });
       if (skipped.length > 50) skipBox.appendChild(el('div', 'compare-sub', '…and ' + (skipped.length - 50) + ' more'));
       importBody.appendChild(skipBox);
+    }
+
+    // What the Word converter carried over, and what it had to leave behind, so a batch can be judged before it is written.
+    if (extra && extra.wordFiles) {
+      var t = extra.totals;
+      importBody.appendChild(el('p', 'compare-sub', 'Carried over from the Word files: ' + plural(t.images, 'picture') + ', ' +
+        plural(t.tables, 'table') + ', ' + plural(t.notes, 'footnote or endnote') + ', ' + plural(t.links, 'link') + '.'));
+      if (extra.notes.length) {
+        var noteBox = document.createElement('details');
+        noteBox.className = 'import-report';
+        noteBox.appendChild(el('summary', null, plural(extra.notes.length, 'file') + ' with parts that could not be converted'));
+        extra.notes.slice(0, 50).forEach(function (x) { noteBox.appendChild(el('div', 'compare-chapter', x.name + ': ' + x.items.join('; ') + '.')); });
+        if (extra.notes.length > 50) noteBox.appendChild(el('div', 'compare-sub', '…and ' + (extra.notes.length - 50) + ' more'));
+        importBody.appendChild(noteBox);
+      }
     }
 
     // The analysis feeds both the comparison shown here and the merge. A failure

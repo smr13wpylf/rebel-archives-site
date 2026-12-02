@@ -10,6 +10,8 @@ named application directories, not `tests/`).
 | `merge.scale.test.js` | Node, ~1 GB RAM | the engine on ~91 MB + ~65 MB (156 MB) |
 | `browser/smoke.browser.js` | Playwright | Compare, Backup all, editor save |
 | `browser/import.browser.js` | Playwright | import dialog, recovery gate, failed writes |
+| `browser/docx.browser.js` | Playwright | Word import: formatting, headings to chapters, lists, tables, links, pictures, notes, text boxes, hostile and damaged files, files from python-docx / pandoc / LibreOffice when installed, a 241-file mixed selection, progress, Cancel, the batch size stop, source files unchanged |
+| `browser/service-worker.browser.js` | Playwright | the service worker under the page policy over `127.0.0.1`: installs, caches every shell file, loads and saves offline |
 | `browser/bulk-import.browser.js` | Playwright | several Markdown/text/HTML files at once: one book each, natural order, skipped files listed, recovery and atomic write |
 | `browser/merge.browser.js` | Playwright | merge UI, side-by-side, inert markup, atomic write, repeat |
 | `browser/restore.browser.js` | Playwright | restore gates, validation, id preservation |

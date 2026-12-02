@@ -6,6 +6,139 @@ writes the next line of code.
 
 ---
 
+## D-020 · Word (.docx) import is a native converter in `js/docx.js`, with no dependency — 2026-12-02
+
+**Decision.** A `.docx` is converted in the browser by a small converter written for this
+app (`js/docx.js`, about 830 lines, 38 KB, no library), and enters the existing import dialog like
+any other source: preview, selective import, recovery file the person confirms, one atomic
+write. Nothing about the dialog or the write path changed.
+
+**Why this was needed.** Bulk import of 241 files on the iPad recognised two: the research
+collection is mostly Word documents, which the importer rejected by extension.
+
+**Options weighed.**
+
+| | Mammoth.js 1.13 (vendored) | Native converter (chosen) |
+| --- | --- | --- |
+| Size added | 405 KB minified (101 KB gzipped) bundle, cached by the service worker | ~38 KB source |
+| Licence | BSD-2 plus bundled JSZip "MIT OR GPL-3.0-or-later", underscore, xmldom, lop… | none to track |
+| Fit with CLAUDE.md ("no runtime dependencies", no build) | A committed, un-auditable minified blob that needs re-vendoring for fixes | Plain readable source |
+| Output fits this editor | No: footnotes become an HTML list with back-links, not `sup.note-ref[data-note]`; underline ignored unless mapped; style-defined bold/italic ignored | Yes: built for the editor's own model |
+| Memory | JSZip holds the whole archive; ours inflates only the parts it needs, each size-capped | |
+| Maturity on messy Word files | Years of fixes | **New: the real risk** |
+
+The native route was chosen because a .docx is only a zip of XML, the browser already
+inflates (`DecompressionStream`) and parses (`DOMParser`) both, and the output must match
+this editor's model anyway. **Mammoth stays the documented fallback**: the converter is one
+function (`RebelDocx.convert`), so swapping it is a local change if real documents show gaps
+this one cannot close cheaply. Not chosen: LibreOffice/pandoc (not browser software), a
+server (the app has none), a CDN (offline-first, private).
+
+**What it carries over.** Headings (including styles based on Heading 1 and bare outline
+levels) → chapters; the Title style → the book's title; paragraphs; bold, italic, underline,
+strike, super/subscript (direct, or from character and paragraph styles); bulleted and
+numbered lists to nine levels; quotation styles; tables with merged cells and nested content
+(to three deep); hyperlinks (http, https, mailto only); pictures (PNG, JPEG, GIF, BMP, WebP,
+embedded as `data:` URLs); footnotes and endnotes as the editor's own notes; text-box text;
+tracked changes accepted.
+
+**Chapter structure** reuses the Markdown importer's rules, so a Word file and the same text
+as Markdown give the same book: a Title paragraph names the book; otherwise a lone Heading 1
+over Heading 2s names it; the first heading's level splits chapters; text before it becomes
+"Opening"; no headings means one chapter titled with the book's name. The book title falls
+back to the **file name** when the document has no Title style. The document's metadata title
+and author are deliberately not used: they are usually a template or a machine name, not a
+title (an easy later addition if wanted).
+
+**Deliberately not converted** (counted, shown in the preview, never silent): headers and
+footers, comments, page layout, fonts, colours, equations, charts, SmartArt, and pictures in
+EMF/WMF/TIFF/SVG form (a visible `[picture not imported]` is left in place). A link inside a
+heading that becomes a chapter title is plain text, because a chapter title is a text field.
+Notes keep their words, not their formatting. Code blocks lose their monospace face. Blank
+paragraphs are dropped. A "heading" longer than 200 characters is treated as text, not a chapter
+boundary. Table-of-contents entries are not imported. A table's first row is not marked a header.
+
+**Security.** (1) The zip reader reads only the index and the parts it needs, caps each part
+while it inflates (a small file cannot expand into gigabytes), verifies the checksum, and refuses
+encrypted and zip64 archives. (2) A `DOCTYPE` or `ENTITY` in any XML part is refused before
+parsing. (3) The output is built with DOM calls from a fixed tag set, never by joining strings, so
+document text cannot become markup; it is then run through the same `cleanHTML` as everything
+rendered (D-016), and the page policy (D-016, D-018) still applies on top. (4) Link addresses are
+allow-listed; pictures must start with the magic bytes of an image format whatever their
+extension says, so an SVG or HTML file renamed `.png` is refused. Tested with hostile text, a
+`javascript:` link, SVG-as-picture, an entity bomb, a lying size field, a flipped bit, a wrong
+checksum, an encrypted flag and an old OLE `.doc`.
+
+**Memory and large batches.** Files are read, converted and released one at a time (the page
+yields between files so progress paints and Cancel works). Memory holds the books made so far plus
+one file, never the selection. Converting stops once about 96 MB of text and pictures is held; the
+remaining files are listed as "not converted yet", in order, to import in a next batch. Cancelling
+changes nothing. Measured in headless Chromium on Linux: 241 text-heavy documents converted and
+previewed in about 9 s; renderer memory 151 MB → 278 MB peak → 192 MB after. **Not measured on an
+iPad.**
+
+**Validation, and how far it can be trusted.** 108 browser checks (`tests/browser/docx.browser.js`)
+on synthetic files, which share the author's assumptions about Word's XML. So the suite also
+converts files written by **python-docx, pandoc and LibreOffice**. And, outside the repository
+(it needs Mammoth), 60 documents made by pandoc from real-world Markdown files were converted and
+compared with Mammoth: **identical letters and digits in all 60 (≈520,000 characters)**; tables, rows,
+cells and list items identical (13 / 91 / 196 / 3,539); the only differences were the intended ones
+(links in headings, relative and in-document links, style-defined emphasis Mammoth ignores).
+**Not tested at all: a document actually saved by Microsoft Word, Pages or Google Docs.** That
+is the largest remaining uncertainty, and the reason the conversion summary in the preview exists.
+
+**Not verified on Safari / iPad (owner to confirm, DEVICE_TESTING.md §I).** That
+`DecompressionStream('deflate-raw')` is available (if it is not, the importer says so in plain words
+rather than failing silently, and a small JavaScript inflater is the follow-up); the 241-file
+selection; the memory behaviour; the time per file.
+
+**Consequences.** One new published asset (`js/docx.js`, in `SHELL`; the deploy allowlist already
+copies `js/`); `CACHE_VERSION` v27; progress dialog and table/link styles added; the single-file
+import path routes a `.docx` through the bulk pipeline. **Original files are never written**: the
+app only reads them (checked by hash in the tests).
+
+**D-021 below proposes the next step (several documents as chapters of one book). Not built.**
+
+---
+
+## D-021 · PROPOSAL (not built): import several documents as chapters of one book — 2026-12-02
+
+**Problem.** Bulk import makes one book per file. A research collection is often the opposite
+shape: forty short documents that are really the chapters of one volume, or documents to append
+to a book that already exists.
+
+**Proposed mode**, shown in the bulk import dialog next to "Import as copies / selected":
+
+- **One book per file** (today's behaviour, stays the default).
+- **All files as chapters of a new book**: name the book (default: the common start of the
+  file names, or "Imported documents"); one chapter per file, **titled by the document's own title
+  or first heading, else its file name**; files in natural file-name order, with up / down controls
+  to reorder before saving.
+- **Add as chapters to an existing book**: choose a book; the chapters are **appended after the
+  existing ones**; no existing chapter is changed, reordered or removed.
+
+**Decisions to make before building** (none is blocking this proposal):
+1. *A document's own headings:* keep them as headings inside its single chapter (**recommended**:
+   the file is the unit the person chose), or split the document into several chapters as the
+   one-book-per-file mode does. Possibly a checkbox.
+2. *Duplicates when appending to an existing book:* reuse the merge engine's exact-text check, so
+   importing the same files twice adds nothing the second time (the same repeatability as D-015).
+3. *Order:* natural file-name order, as bulk import does today, with manual reordering.
+4. *Where the chosen mode applies:* Word, Markdown, text and HTML files alike; backups are
+   not eligible (they need merge/restore decisions).
+
+**Safety.** Reuses the preview, recovery file, typed confirmations and atomic write unchanged. The
+"existing book" variant is the only one that changes a book already in the library, so it follows the
+merge rules: previewed, recovery file required, only the chosen book's chapter list and `updatedAt`
+change, and a failed write changes nothing. **New fields: none**, so `sanitizeBook()` is unaffected.
+
+**Cost.** About a day: a mode and book chooser in the dialog, a chapter-per-document builder (the
+converters already return chapters), reorder controls, and tests on top of the existing import and
+merge fixtures. **Waiting on:** the owner's choice on questions 1 and 2, and a real-device result
+for Word import (D-020) so the two are not debugged together.
+
+---
+
 ## D-019 · The editor remembers the caret, and every tool puts it back — 2026-12-02 (repair 1 failed on iPad; repair 2 confirmed there for a collapsed caret)
 
 **Latest (iPad Run 3, `9583a78`).** Repair 2 holds the position on a real iPad Safari 27.2:
