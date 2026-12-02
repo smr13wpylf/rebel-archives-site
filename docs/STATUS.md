@@ -16,9 +16,10 @@ the previously approved version. `CACHE_VERSION` is v24.
 Built and tested: Library Manager (compare, import modes, merge, restore), the
 imported-HTML security fix and remote-image block, the storage seam (S0) and the
 separate-record storage (S1, **off by default**, `?storage=v2`), device-testing tooling.
-**The footnote/caret repair is NOT done: repair 1 failed on the iPad; repair 2 is
-unverified (below).** `node tests/run-all.js` (see CLAUDE.md for the
-Playwright path) passes **15 suites**; `--scale` adds the 156 MB suites.
+**The footnote/caret bug is fixed for a collapsed caret on the iPad (repair 2, Run 3);
+selected-word insertion and the other editor checks are still to confirm there.**
+`node tests/run-all.js` (see CLAUDE.md for the
+Playwright path) passes **15 suites** (Chromium only); `--scale` adds the 156 MB suites.
 
 **Hard gates, do not cross without the owner:**
 - **S2** (migrating an existing library to the new storage): needs explicit approval *and*
@@ -27,12 +28,14 @@ Playwright path) passes **15 suites**; `--scale` adds the 156 MB suites.
 - Never deploy to `main`; never put real library data in the repo or container.
 
 **Open work, in order** (details in [TASKS.md](TASKS.md)):
-1. **Owner: run the footnote diagnostics on the iPad** ([DEVICE_TESTING.md §E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics): `?diag=1`, three short cases, send the saved log and where each marker landed). That establishes the cause; then §E confirms the fix.
+1. **Owner: the remaining manual editor checks on the iPad**: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad) (selected-word note first, then numbering between notes, Cancel, hardware shortcut, the other tools, the heading-on-a-footnoted-paragraph case, reload/backup/import). `?diag=1` stays available if anything misbehaves ([§E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics)).
 2. Owner: re-run the device check page (tool v2) **on the iPad** at 91 and 156 MB; the
    iPad's original-storage edit time is the missing number.
 3. Owner: manual app testing, large restore + merge on a device, HTTPS + service worker.
 4. Then decide S2, and plan S3 (lazy loading), whose motivation now includes the slower
    start-up of the new storage.
+
+**Full handoff, lessons and a hardware-evidence table: [HANDOFF.md](HANDOFF.md).**
 
 **Where evidence lives:** [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md) (real hardware,
 owner-reported), [DECISIONS.md](DECISIONS.md) (D-014 to D-019 are the recent ones),
@@ -93,21 +96,25 @@ moved.** A badge shows when it is in use.
 **Privacy — remote images in imported content are no longer fetched** ([D-018](DECISIONS.md)).
 Embedded pictures are untouched and original addresses stay in the stored text.
 
-**Editor — footnotes and the caret: OPEN** ([D-019](DECISIONS.md)). Found on iPad: a new
-footnote always landed at the start of the chapter. **Repair 1 failed on iPad Safari
-27.2** (both markers still at the start); it had passed in Chromium, including a WebKit
-emulation that shared its own assumption, which is why that was not enough. Re-reading
-the code found a real flaw ("freshest wins": any platform reset of the selection before
-the last read overwrote the correct caret), reproduced in Chromium by changing what the
-app reads. **Repair 2 (unverified on the iPad):** commit the caret once at the first
-toolbar contact with its text offset as a second witness, refuse unexplained jumps to the
-start, stop depending on `document.activeElement`. **Optional local diagnostics
-(`?diag=1`, `js/diag.js`)** record the caret before toolbar interaction, when the dialog
-opens, immediately before insertion and after, plus the real event order and timing, as
-positions only (no manuscript text, nothing sent). Still true and tested: the paragraph
-style on a paragraph holding a footnote no longer splits it; scene breaks no longer carry
-`id="null"`; Ctrl/Cmd+Option+D; no hyperlink tool exists. Footnotes round-trip through
-save, reload, export and a JSON backup; Markdown/HTML/text import has never rebuilt them.
+**Editor — footnotes and the caret: fixed on the iPad for a collapsed caret; rest to confirm**
+([D-019](DECISIONS.md)). A new footnote always landed at the start of the chapter. Repair 1
+failed on iPad Safari 27.2 (it had only passed in Chromium, with a simulated Safari that
+shared its own assumption). Re-reading found a real flaw ("freshest wins"). **Repair 2**
+commits the caret once at the first toolbar contact, with its text offset as a second
+witness, refuses unexplained jumps to the start, and no longer depends on
+`document.activeElement`. **iPad Run 3 (`9583a78`):** in three recorded insertions the
+committed, insertion and marker offsets were identical (83, 142, 51) and the caret ended one
+character after the marker; Safari loses the live selection when the note's text box gets
+focus, and the committed bookmark survived it. **Not yet confirmed on the iPad:** a
+long-press-selected word (the third case was a collapsed caret), numbering between notes,
+Cancel, the hardware shortcut, the other tools, a heading on a paragraph holding a note,
+and the reload/export/backup round trip. **Which part of repair 2 mattered is not
+established.** The optional local diagnostics (`?diag=1`, `js/diag.js`: positions only, no
+manuscript text, nothing sent) are **kept** for troubleshooting. Also fixed and tested:
+paragraph style on a paragraph holding a footnote no longer splits it; scene breaks lose
+`id="null"`; Ctrl/Cmd+Option+D; no hyperlink tool exists. Footnotes round-trip through save,
+reload, export and a JSON backup (in Chromium); Markdown/HTML/text import has never
+rebuilt them.
 
 **Device testing** is set up: `tests/device/` (an isolated server, a synthetic check
 page that runs on iPad Safari, sample-file generator) and
@@ -217,8 +224,8 @@ untested.
   blocked by the page policy (D-018); an HTML *export* has no policy, so opening one
   fetches any remote pictures it names.
 - **Footnotes do not survive Markdown, HTML or text *import*** (only a JSON backup
-  carries them). **The footnote repair has failed once on the iPad and its replacement
-  is unverified there (D-019).** Anything about Safari/iPad behaviour reported as
+  carries them). **The footnote repair failed once on the iPad; its replacement is confirmed there only
+  for a collapsed caret (D-019).** Anything about Safari/iPad behaviour reported as
   working without a device run should be doubted.
 - Notes are inserted with `Range.insertNode`, which the browser's own undo does not
   track: undo after adding a note does not remove it.

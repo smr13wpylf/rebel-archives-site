@@ -98,6 +98,21 @@ Turn it off with **Turn off** or `?diag=0`.
 
 ## E. Footnotes and the toolbar, on the iPad
 
+**Status after Run 3** ([DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md)): step 1 (a footnote lands where the caret was) is **confirmed on the iPad** for a collapsed caret, three times, with the position identical at commit, insertion and marker. Everything else below is **still to do**; tick them off and send anything that differs.
+
+| # | Check | Status |
+| --- | --- | --- |
+| 1 | Note lands at the tapped place (collapsed caret) | **Done on iPad** |
+| 2 | Note after a **long-press-selected word** | **To do** (Run 3's third case was a collapsed caret) |
+| 3 | Note **between two existing notes**: numbering and notes list in reading order | To do |
+| 4 | **Cancel** keeps the caret; keep typing there | To do |
+| 5 | **Hardware keyboard** shortcut (Cmd+Option+D) and what, if anything, steals it | To do |
+| 6 | **Other tools** at the caret: Bold on a selection, paragraph-style dropdown, scene break, photo, closing Find | To do |
+| 7 | **Heading on a paragraph that already holds a note** keeps the note, does not split | To do |
+| 8 | **Reload, Backup all, Import as copy**: notes in the same places with the same numbers | To do |
+| 9 | After Save, **typing continues just after the marker** | To do |
+
+
 The footnote repair (D-019) is tested in Chromium only. These steps confirm it on the
 real thing. Any address works, new storage on or off; use a synthetic book.
 

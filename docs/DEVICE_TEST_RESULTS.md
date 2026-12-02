@@ -135,7 +135,9 @@ should have said so more loudly.
 | **4. Does a cloned Range change when the editor DOM is updated?** | Yes, as the DOM specification says, and tested: text inserted earlier in the node moves the Range with its words (correct); if the node it sat in is **replaced**, it collapses to the parent element and is meaningless. | WebKit is expected to follow the same rules; unverified. |
 | **5. Would a stable text offset or bookmark be more reliable?** | As a *second witness*, yes: repair 2 records the character offset at the same moment as the Range and rebuilds from it **only if the Range lost its anchor**. As the *primary*, no: an offset goes stale if text changes, where a Range moves correctly. | Which of Range, offset or live selection was right at each moment: the log lists all of them side by side. |
 
-### Repair 2 (this commit) — unverified on the iPad
+**Run 3 answered part of question 1 on the device:** Safari does lose the live editor selection when the note's text box takes focus. The rest of the "only the iPad can say" column is still open (see Run 3).
+
+### Repair 2 (`9583a78`) — confirmed on the iPad for a collapsed caret (Run 3, below)
 
 - The caret is **committed once**, at the first touch, pointer or mouse contact with the
   toolbar (before any blur), together with its text offset.
@@ -143,8 +145,56 @@ should have said so more loudly.
   that no touch or key asked for is **refused** and logged.
 - Only the person touching or typing in the editor can move the caret again.
 
-This is a plausible fix for a flaw that *is* in the code. **It is not proof of the iPad's
-cause.** Diagnostics exist so the cause is established on the device, not inferred.
+This was a plausible fix for a flaw that *is* in the code, not proof of the iPad's cause.
+Run 3 (below) shows it holds the position on the iPad; it still does not say which part of
+the design mattered.
+
+### Run 3 — iPad Safari 27.2, diagnostics against `9583a78`, 2026-12-02
+
+**Provenance.** Owner-reported from the local diagnostic log, three recorded footnote
+insertions (A, B, C) on a real iPad. The assistant did not see the saved log files, only
+the figures below. Synthetic book. Whether the page was opened in Safari or from the Home
+Screen was not stated.
+
+| Test | Committed offset | Insertion offset | Marker offset | Final caret offset |
+| --- | --- | --- | --- | --- |
+| A | 83 | 83 | 83 | 84 |
+| B | 142 | 142 | 142 | 143 |
+| C | 51 | 51 | 51 | 52 |
+
+**What it shows.**
+
+- In all three, the position committed at the first touch of the toolbar is **exactly**
+  the position inserted at and exactly where the marker ended up: nothing moved between
+  committing and inserting, across the dialog opening and closing. This is the failure
+  repair 1 had on the same iPad (markers at the start) not recurring.
+- The caret finished one character after the marker, as intended (a single-digit marker is
+  one character wide; that reading of the +1 is an inference).
+- **Safari loses its live editor selection when the note's text box receives focus** (as
+  reported from the log). That confirms, on real hardware, the premise of the original
+  diagnosis, and it is why the position has to be captured *before* the dialog opens and
+  must not be re-read afterwards. The committed bookmark survived that transition.
+
+**What it does not establish.**
+
+- **Selected-word insertion.** Test C was recorded as a **collapsed caret**, not a
+  selected word, so inserting after a long-press selection is **unconfirmed on the iPad**.
+- **Which part of repair 2 mattered.** Repair 1 was never logged on the device, so its
+  failure has no log. The candidates (the "freshest wins" overwrite, the
+  `document.activeElement` gate, a reset before the last read) remain candidates. Repair 2
+  removes all three; the figures cannot say which of them was the cause. If the saved logs
+  are still to hand, three things in them would answer it: the `LIVE selection` vs
+  `last learned` lines at *tool begins* (was the selection already reset at first touch?),
+  any `REFUSED a move to the very start of the chapter` line (did the guard ever fire?), and
+  the `active=` field on the events (does iPadOS report the editor as active?).
+- **Event order on Safari, and `activeElement` on iPadOS.** Not reported from this run.
+- **The other tools, numbering between notes, Cancel, the hardware-keyboard shortcut,
+  reload, export and backup round trip.** Not part of this run.
+- One iPad, one iOS version, one run each.
+
+**Verdict.** The reported bug (footnotes landing at the top) is **fixed for a collapsed
+caret on the iPad**. The remaining editor checks are listed in
+[DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad).
 
 ### Local diagnostic mode
 
@@ -165,7 +215,7 @@ mouse, focus and selection event with its timing and the active element.
   sits *below* dialogs so it cannot cover the Save button (a first version did, found
   by its own test).
 
-Steps for the iPad: [DEVICE_TESTING.md §E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics).
+The tool is **kept** for future troubleshooting. Steps: [DEVICE_TESTING.md §E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics).
 
 ## Investigation: 133 MB refused here, 170 MB accepted there
 

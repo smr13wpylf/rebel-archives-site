@@ -6,7 +6,18 @@ writes the next line of code.
 
 ---
 
-## D-019 · The editor remembers the caret, and every tool puts it back — 2026-12-02 (repair 1 failed on iPad; repair 2 unverified)
+## D-019 · The editor remembers the caret, and every tool puts it back — 2026-12-02 (repair 1 failed on iPad; repair 2 confirmed there for a collapsed caret)
+
+**Latest (iPad Run 3, `9583a78`).** Repair 2 holds the position on a real iPad Safari 27.2:
+in three recorded insertions the committed offset, insertion offset and marker offset were
+identical (83, 142, 51), with the caret finishing one character after the marker. Safari
+loses its live editor selection when the note's text box gets focus, which is why the
+position is committed before the dialog opens. **Still unconfirmed on the device:** a
+selected word (the third case was a collapsed caret), the other tools, numbering between
+notes, Cancel, the hardware shortcut, and the reload/export/backup round trip. **Which part
+of repair 2 mattered is not established** (repair 1 was never logged). The diagnostic mode
+stays in the app, off by default, for the next time. See
+[DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).
 
 **Status (amended).** Repair 1 (below) **failed on iPad Safari 27.2**: both test
 footnotes still landed at the start. Its tests were Chromium-only, including a WebKit

@@ -8,7 +8,7 @@ owner's Windows laptop and Safari on iPad saved 170 MB records (cause unknown, s
 [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md)). A 91 MB library plus a 65 MB
 file cannot be saved. This document proposes how to remove that ceiling without
 risking the only copy of anyone's work. It needs an explicit decision before any
-of it is built, and the migration itself ([Phase S2](#phases)) additionally needs
+of it is built, and the migration itself ([Phase S2](#4-phases)) additionally needs
 the owner's approval and a real-device test.
 
 All figures below are from headless Chromium on Linux. Safari's limits are unknown.

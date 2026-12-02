@@ -1,0 +1,95 @@
+# Handoff
+
+For a fresh session or a new contributor. Read [CLAUDE.md](../CLAUDE.md) first (rules,
+conventions, how to run the tests), then [STATUS.md](STATUS.md) (current state) and
+[TASKS.md](TASKS.md) (what is next). This page adds what those do not: how much each claim
+is *worth*, and the traps already fallen into.
+
+## Where things stand
+
+- **Branch** `claude/library-manager`, **draft PR #6**. `main` is untouched and **nothing is
+  deployed**. Never merge or deploy without the owner.
+- **No existing library has ever been migrated, moved or deleted.** The new storage is off by
+  default, one-way, and only for a library that starts in it.
+- Built: Library Manager (compare, import modes, merge, restore), imported-HTML security fix
+  and remote-image block, storage seam (S0), separate-record storage (S1), device-testing
+  tooling, editor caret/footnote repair, optional local caret diagnostics.
+- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **15 suites**;
+  `--scale` adds the 156 MB suites.
+
+## How much to trust each thing
+
+"Chromium" below means the Playwright Chromium in the development container (Linux, headless).
+**It is not a Safari result, and not a Windows result.**
+
+| Capability | Chromium (container) | Windows laptop (owner) | iPad Safari 27.2 (owner) |
+| --- | --- | --- | --- |
+| Library Manager: compare, import, merge, restore | tested, incl. 156 MB | not tested | **not tested** |
+| Imported-HTML security, remote-image block | tested (29 hostile vectors; both layers shown to hold alone) | not tested | **not tested**; HTTPS + service worker under the policy **not tested anywhere** |
+| New storage (S1): saves, edits, aborts, two tabs, 156 MB | tested | **device check passed** (Runs 1-2) | **device check passed** (Run 1); v2 numbers not yet taken |
+| Footnote lands at the caret | tested incl. emulations | not tested | **confirmed, collapsed caret** (Run 3); selected word **unconfirmed** |
+| Other toolbar tools at the caret, numbering between notes, Cancel, hardware shortcut | tested | not tested | **unconfirmed** ([DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)) |
+| Whole-library single record > ~127 MiB | **refused** (that build) | **accepted** (170 MB) | **accepted** (170 MB) |
+| One edit at 91 MB, original vs new storage | 336-377 ms vs 3-5 ms | 904 ms vs 11 ms | original storage **not yet measured on the iPad** |
+
+Evidence and provenance: [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md) (owner-reported;
+the assistant ran none of the device tests).
+
+## Open work, in order
+
+1. **Owner:** remaining manual editor checks on the iPad: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)
+   (selected word first).
+2. **Owner:** device check page v2 on the **iPad** at 91 and 156 MB, then "Find the
+   single-record limit" last.
+3. **Owner:** large restore + merge through the app on a device; HTTPS + service worker.
+4. **Then decide S2** (migrating an existing library): explicit owner approval **and** a good
+   result from 1-3. **Not started. Do not start it without both.**
+5. Planning only: S3 (lazy loading; also the ~6x slower start-up of the new storage), S4
+   (image deduplication, separate approval), Phase 3 (book metadata: remember `sanitizeBook()`).
+
+Optional, not blocking: why 170 MB single records are accepted on the owner's devices (D-014);
+rebuilding footnotes on Markdown/HTML/text import (never worked; D-019); note insertion is not
+undoable (`Range.insertNode` bypasses the browser's undo).
+
+## Tools worth keeping
+
+- **`?diag=1`** (`js/diag.js`): local caret diagnostics. Positions only, no manuscript text,
+  no network, in memory until you copy or save. `?diag=0` or **Turn off** removes it.
+  [DEVICE_TESTING.md §E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics).
+- **`tests/device/`**: an isolated static server, a self-running check page (also runs on an
+  iPad), and a sample-file generator. [DEVICE_TESTING.md](DEVICE_TESTING.md).
+- **`?storage=v2`**: the experimental storage (see CLAUDE.md for its rules).
+
+## Lessons from this project (read before fixing something on a device)
+
+1. **A simulation that shares the fix's assumption proves nothing.** The first footnote
+   repair passed a simulated "WebKit resets the caret on focus" test and failed on the iPad.
+   Until a device confirms a Safari behaviour, call it *unverified* in the commit, the docs
+   and the report. Prefer a diagnostic that records the real device over a cleverer
+   emulation.
+2. **Make new tests fail on the old code.** Stash the fix (`git stash push -- js/app.js`),
+   run the new suite, confirm it fails, pop. Several tests here were wrong the first time.
+3. **Emulate by changing what the app reads, not where focus is.** Moving the selection into
+   the editor steals focus from a dialog and makes the test driver type into the chapter.
+4. **A generalisation from one measurement is a claim.** "Chromium refuses 127 MiB" was one
+   build; the owner's Chromium 158 accepted 170 MB. Re-check the places it was repeated,
+   including text shown to users.
+5. **The page policy refuses inline scripts.** Tests must use `page.evaluate`, never
+   `addScriptTag`. Blocked requests appear in DevTools as attempted-then-failed with reason
+   `csp`: assert that none *reached* the network.
+6. **Details that cost time:** Chromium turns a space at an insertion point into a non-breaking
+   space (match `[\s ]`); `execCommand` with a `null` argument writes the text "null";
+   `formatBlock` splits a paragraph that holds an uneditable inline (footnote marker);
+   `selectionchange` is asynchronous, so record the caret on `blur`; `file://` resolves
+   `//host/x` to `file://host/x` (a network share on Windows).
+7. **The sandbox declined starting a background web server.** Use the in-process server test
+   (`tests/device/serve.test.js`) rather than a long-running listener; the real HTTPS check
+   needs the owner and the deployed preview.
+8. **Say what you did not test.** Every report here lists it; keep doing that.
+
+## Map
+
+Files: see the tree in [CLAUDE.md](../CLAUDE.md). Decisions: [DECISIONS.md](DECISIONS.md)
+(**D-014 to D-019** are the recent ones). Data layout: [DATA_SCHEMA.md](DATA_SCHEMA.md).
+Storage plan: [STORAGE_MIGRATION_PROPOSAL.md](STORAGE_MIGRATION_PROPOSAL.md). Tests:
+[../tests/README.md](../tests/README.md).

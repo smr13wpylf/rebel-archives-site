@@ -11,12 +11,12 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remains is
 **verification on real hardware and decisions**, in this order:
 
-1. **Establish the footnote cause on the iPad** (repair 1 failed there; repair 2 is
-   unverified): [DEVICE_TESTING.md §E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics)
-   (`?diag=1`, three cases, send the saved log with where each tap was and where each
-   marker landed). Then run §E to confirm the fix. If repair 2 still fails, the log says
-   which of the live selection, last learned position, committed bookmark or offset was
-   wrong, and when: fix from that, not from another simulation.
+1. **Finish the manual editor checks on the iPad**: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)
+   has the status table. Confirmed so far (Run 3): a footnote lands at the tapped place for a
+   collapsed caret. **Next: a long-press-selected word**, then numbering between notes,
+   Cancel, the hardware shortcut, the other tools, a heading on a paragraph with a note, and
+   reload / Backup all / Import. If anything misbehaves, turn on `?diag=1` (§E0) and send the
+   saved log with where you tapped and where the result landed.
 2. **Re-run the device check page (tool v2) on the iPad** at 91 and 156 MB, then "Find
    the single-record limit" last. The iPad's *original-storage* one-edit time is the
    missing number for deciding priority there. (Laptop v2 results are in
@@ -55,7 +55,7 @@ overwriting anything. No library is the master by default.
 - **2.2a Import modes, selective import, recovery** — **done**. Import dialog,
   recovery file confirmed by the person, atomic commit, 40 browser checks.
 - **Security fix (D-016)** — **done**. Imported HTML can no longer run script.
-- **Editor caret and footnotes (D-019)** — **OPEN**: repair 1 failed on the iPad; repair 2 and the diagnostics are built and pass in Chromium; the iPad has not confirmed.
+- **Editor caret and footnotes (D-019)** — **fixed on the iPad for a collapsed caret** (Run 3); selected-word and the other editor checks to confirm. Diagnostics (`?diag=1`) kept.
 - **Storage S0 + S1** — **done**, off by default (D-017). S2 and S4 gated.
 - **2.2b Merge and restore** — **done**. Chapter-level merge with previews and
   repeatability, restore behind four gates, 198 quick checks plus the 156 MB
