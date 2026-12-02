@@ -73,8 +73,9 @@ behaviour is a regression, however much cleaner it reads.
   HTML to `innerHTML` (D-016).
 - `index.html` carries a Content-Security-Policy: no inline `<script>`, no
   inline `onclick=`/`onerror=`, no `eval`. Tests must not use `addScriptTag`.
-- The original storage keeps the library as one IndexedDB value and Chromium
-  refuses more than ~127 MiB of it (D-014). The new storage (`?storage=v2`) has no
+- The original storage keeps the library as one IndexedDB value. One Chromium 158
+  build refuses more than ~127 MiB of it; Chromium 158 on Windows and Safari on
+  iPad saved 170 MB single records, and why they differ is unknown (D-014). The new storage (`?storage=v2`) has no
   such limit but is experimental, off by default, **one-way**, and must never be
   used to migrate an existing library without the owner's explicit approval and a
   real-device test (D-017). It never touches the original database.

@@ -196,5 +196,6 @@ store and is explicitly deferred until a real device test shows it is needed.
   `updatedAt` (plus `lastTotalWords`, recomputed). Books it adds keep the file's
   ids unless they collide with a book here. Every chapter it inserts either
   keeps its file id or gets a fresh one if that id is already used in the book.
-- **Size ceiling.** The library is one IndexedDB value; Chromium refuses more
-  than 133,169,152 bytes of it. See [D-014](DECISIONS.md).
+- **Size ceiling.** The library is one IndexedDB value. One Chromium 158 build
+  refuses more than 133,169,152 bytes of it; other browsers saved 170 MB. See
+  [D-014](DECISIONS.md).

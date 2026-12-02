@@ -2,7 +2,10 @@
 
 **Status: S0 and S1 APPROVED; S4 approved as a future milestone needing its own approval; S2 (migrating existing libraries) must wait for explicit approval and a successful real-device test.** The separate-database approach is approved. **Built so far: S0 and S1** (D-017). See [STATUS.md](STATUS.md).
 Raised by [D-014](DECISIONS.md): the library is one IndexedDB value, and Chromium
-refuses a value over 133,169,152 bytes (~127 MiB). A 91 MB library plus a 65 MB
+refused a value over 133,169,152 bytes (~127 MiB) in the build where it was measured
+(Playwright's Chromium 158 on Linux). **That is not universal**: Chromium 158 on the
+owner's Windows laptop and Safari on iPad saved 170 MB records (cause unknown, see
+[DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md)). A 91 MB library plus a 65 MB
 file cannot be saved. This document proposes how to remove that ceiling without
 risking the only copy of anyone's work. It needs an explicit decision before any
 of it is built, and the migration itself ([Phase S2](#phases)) additionally needs
@@ -18,7 +21,7 @@ All figures below are from headless Chromium on Linux. Safari's limits are unkno
   written as **one value** under key `db` in object store `state` of database
   `rebelArchives` (version 1).
 - Every save rewrites all of it: 439 ms and ~391 MB of heap at 91 MB.
-- Above ~127 MiB the write aborts. Autosave included.
+- Where the limit applies (~127 MiB in one measured build), the write aborts above it. Autosave included.
 - Roughly 33% of the size is base64 overhead; the same photo pasted twice is
   stored twice.
 - The in-memory model is the whole library, so memory scales with it too (an
@@ -172,7 +175,7 @@ needed to remove the ceiling and should be decided separately.
 | Verification mismatch | Same. The mismatch is reported with the first differing record. |
 | A bug found after the switch | Ship a build that reads v2 and, on request, **writes the legacy record back** (possible while the library fits the ceiling), or the person restores from the recovery file / any later `Backup all`. |
 | An *older build* is opened after the switch (stale cache, rollback) | It opens `rebelArchives` v1 untouched and shows the pre-migration library. It never sees v2, so it cannot corrupt it. Edits made there are caught by §5.7. This is the reason for a separate database name. |
-| Library now above 127 MiB | **Rollback to the single record is impossible by definition: the original storage cannot hold it.** Backup (JSON) is the only way back, which is why its format must not change and is tested byte for byte. The same is true of any library that has been in the new storage long enough to outgrow the old one, so the new storage should be treated as one-way for real libraries. |
+| Library now above 127 MiB | **Rollback to the single record is impossible by definition wherever the original storage cannot hold it** (a library above the browser's single-record limit, if it has one). Backup (JSON) is the only way back, which is why its format must not change and is tested byte for byte. The same is true of any library that has been in the new storage long enough to outgrow the old one, so the new storage should be treated as one-way for real libraries. |
 | Remove the legacy copy (S5) | Only on request, behind a fresh recovery file; never automatic. |
 
 Rolling back *code* is safe at every phase; rolling back *data* is safe until S5.

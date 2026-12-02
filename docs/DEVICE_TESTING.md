@@ -24,7 +24,7 @@ throwaway there).
 
 ## A. The automatic check (5 minutes, laptop first, then iPad)
 
-Open `http://<ip>:8080/tests/device/device-check.html`. Keep the screen awake.
+Open `http://<ip>:8080/tests/device/device-check.html` (tool version 2). Keep the screen awake. Results so far: [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).
 
 1. Run at **25 MB**, then **50**, **91**, **156**. Stop going up if a run crashes or Safari reloads the page; that *is* the result.
 2. For each size, copy the results box and note the size where anything went wrong.
@@ -34,7 +34,8 @@ What to look for, and why it matters:
 
 | Row | Expect | If not |
 | --- | --- | --- |
-| `One single record of … MB` | Chromium refuses ~133 MB | The size Safari refuses is the number that decides how urgent migration is. **Record it.** |
+| `One single record of … MB` | saved, "read back in full" | A refusal is a *result*, not a failure. Use **Find the single-record limit** (last) to bracket it. Run 1 saw 170 MB accepted on both devices, unlike one Linux build. |
+| `Original storage shape` | a time per size | The cost of the original storage on this device, to compare with `One edit` above. |
 | First save / Reload | seconds, not minutes | note the time |
 | One edit | 1–3 records, a few ms | the app would feel slow |
 | A save aborted part-way | pass: nothing visible | **stop and report**: atomicity is the whole point |

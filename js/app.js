@@ -2031,12 +2031,15 @@
   var pendingImport = null;
   var importBusy = false;
 
-  /* The library is stored as one IndexedDB value, and Chromium refuses a value
-     larger than this (measured: a 121 MB library saved, a 144 MB one aborted
-     with "serialized keys and/or value are too large"). Other browsers differ
-     and are untested. It is a warning threshold, not a gate: a save past the
-     limit fails safely, but it is better to say so before the person has
-     downloaded a recovery file for nothing. */
+  /* The original storage keeps the library as one IndexedDB value. One Chromium
+     158 build (Playwright's, on Linux) refuses a value larger than this: a
+     121 MB library saved, a 144 MB one aborted with "serialized keys and/or
+     value are too large", whatever the shape of the data. Chromium 158 on
+     Windows and Safari 27 on iPad saved 170 MB single records, so this is NOT
+     a limit of every browser, and the cause of the difference is unknown
+     (D-014). It is a warning threshold, not a gate: where the limit applies a
+     save past it fails safely, and it is better to say so before the person
+     has downloaded a recovery file for nothing. */
   var IDB_VALUE_LIMIT = 133169152;
 
   function estimateLibraryBytes(books) {
@@ -2158,10 +2161,10 @@
       // Only the original storage keeps the library as one value; the new one has no such ceiling.
       if (backend.name === 'legacy' && estimate > IDB_VALUE_LIMIT) {
         p.sizeBox.appendChild(el('p', 'compare-warning',
-          'The library after this would be about ' + Math.round(estimate / 1e6) + ' MB. Chromium-based browsers (Chrome, Edge, most Android browsers) ' +
-          'refuse to store more than about ' + Math.round(IDB_VALUE_LIMIT / 1048576) + ' MiB in one piece, and Writing Studio stores the library in one piece, ' +
-          'so saving is expected to fail here. A failed save changes nothing, so no work is at risk, but this cannot complete in such a browser. ' +
-          'Other browsers may differ; this has not been tested on Safari.'));
+          'The library after this would be about ' + Math.round(estimate / 1e6) + ' MB. Some browsers refuse to store more than about ' +
+          Math.round(IDB_VALUE_LIMIT / 1048576) + ' MiB in one piece (one Chromium build was measured to; others, including Safari on iPad, saved more), ' +
+          'and Writing Studio’s original storage keeps the library in one piece, so saving may fail here. ' +
+          'If it does, nothing changes and no work is at risk, but this import cannot complete in that browser.'));
       }
     }
 

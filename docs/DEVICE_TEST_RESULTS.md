@@ -1,0 +1,167 @@
+# Device test results
+
+Real-device results for the new storage (S1), with how far they can be trusted.
+Procedure: [DEVICE_TESTING.md](DEVICE_TESTING.md). Decisions they bear on:
+[D-014](DECISIONS.md), [D-017](DECISIONS.md).
+
+## Run 1 — automatic storage benchmarks, 2026-12-02
+
+**Provenance.** Reported by the owner, not run or independently verified by the
+assistant. Page: `tests/device/device-check.html` as of commit `d614fb4`
+(**tool version 1**). Both devices over isolated LAN HTTP, synthetic data only, one
+run per size. Secure context, service worker, persistent storage and storage
+estimates were unavailable, as expected over HTTP.
+
+| Device | Browser |
+| --- | --- |
+| Windows laptop | Chromium 158 (exact build, vendor and flags not recorded) |
+| iPad | Safari 27.2 |
+
+**Time to save the whole library, to reload it, and to save one chapter edit**
+(new storage):
+
+| Library | Laptop save | Laptop reload | Laptop edit | iPad save | iPad reload | iPad edit |
+| --- | --- | --- | --- | --- | --- | --- |
+| 25 MB | 434 ms | 170 ms | 38 ms | 215 ms | 31 ms | 9 ms |
+| 50 MB | 638 ms | 304 ms | 23 ms | 484 ms | 88 ms | 11 ms |
+| 91 MB | 1876 ms | 624 ms | 21 ms | 713 ms | 122 ms | 7 ms |
+| 156 MB | 2080 ms | 977 ms | 57 ms | 975 ms | 624 ms | 113 ms |
+
+All eight runs passed all seven checks (56 of 56). Both devices:
+
+- supported `indexedDB.databases()` and `structuredClone`;
+- saved the 156.4 MB library (103 books, 722 records) in one transaction and
+  rebuilt it;
+- wrote **one record of about 0.3 MB** for a single chapter edit, not the library;
+- protected against an interrupted transaction (nothing from it visible);
+- refused a conflicting concurrent save with `ConflictError`;
+- deleted their diagnostic data afterwards;
+- saved **single-record** diagnostic payloads "up to 170 MB".
+
+### What this establishes, and what it does not
+
+Established (on these two devices, synthetic data): the new storage saves,
+reloads and edits a 156 MB library; edits are small and fast; abort protection and
+conflict detection work on a real laptop browser and on iPad Safari, which the
+Linux container could not show.
+
+Not established:
+
+- **Manual application testing** (typing, footnotes, photos, close/reopen,
+  killing the app), **large-library restore and merge through the app**,
+  **HTTPS and the service worker under the page policy**, and **migration of an
+  existing library** are all still outstanding.
+- **Memory.** Nothing here measures memory, and S1 does not reduce it.
+- **How the new storage compares with the original on the device.** Tool version 1
+  timed only the new storage. The "whole library as one record" cost on each device
+  was not measured. (Tool version 2 does; see below.)
+- **Whether the 170 MB records were stored intact.** Tool version 1 recorded
+  only that the transaction completed. It did not read the record back or time it.
+- **Exact build.** "Chromium 158" does not say Chrome, Edge or another build, or
+  its flags, or its full version.
+
+Reading the numbers, without over-reading them: the iPad saved faster than the
+laptop at every size, and its reload and 156 MB edit time grew steeply at the top
+size (reload 122 → 624 ms, edit 7 → 113 ms between 91 and 156 MB). One run per size
+on two unlike machines cannot say why, or whether it is noise.
+
+## Investigation: 133 MB refused here, 170 MB accepted there
+
+Earlier measurement ([D-014](DECISIONS.md)): in Playwright's Chromium on Linux a
+144 MB library was refused with "serialized keys and/or value are too large
+(max=133,169,152)". The devices saved 170 MB. They are not directly equivalent
+payloads, so the test code was read before drawing anything from them.
+
+**What the two tests stored.**
+
+| | Earlier measurement | Device probe |
+| --- | --- | --- |
+| Value | a nested library object: hundreds of 253 KB strings in books and chapters | `{ v: 'x'.repeat(n) }`: one property, one uniform string |
+| Where | `idb-limit.js`, scratch | `tests/device/device-check.js`, `probeSingleRecord()` |
+| "Saved" means | transaction `oncomplete` | transaction `oncomplete`; **no read-back** (version 1) |
+
+The probe also only reaches 170 MB in the **156 MB** run (the ladder is
+`n <= max(size, 60) × 1.2 MB + 40 MB`: the 25 and 50 MB runs stop at 100 MB, the
+91 MB run at 140 MB, the 156 MB run at 170 MB). So "up to 170 MB" is evidence from
+the largest runs only.
+
+**Does the shape explain the difference? No.** In this container (Chromium
+158.0.8127.36, Linux), five shapes were tried at 100, 120, 130, 134 and
+140 MB, each in a fresh database:
+
+| Shape | ≤ 130 MB | ≥ 134 MB |
+| --- | --- | --- |
+| A. the device probe's exact shape, one `'x'` string | saved | **refused** (size=134,000,046 > 133,169,152) |
+| B. two strings, each half the size | saved | refused |
+| C. 530 strings of 253 KB in an array | saved | refused |
+| D. the app's library shape | saved | refused |
+| E. one random-looking base64 string | saved | refused |
+
+The limit is on the **serialised size**, whatever it contains. So the device
+probe's payload *is* a valid probe of the same limit, and the laptop's acceptance
+is not explained by the payload.
+
+**Does the build mode explain it? No.** The same probe was run on the headless
+shell, the full browser headless, and the full browser with a window (under
+Xvfb), and again with Playwright's `--disable-field-trial-config` removed, at 130,
+134 and 170 MB. All saved 130 MB and refused 134 and 170 MB. (The new limit finder, run in the container,
+brackets it at 132.8 to 133.8 MB.)
+
+**Conclusion.** The refusal is reproducible here in every configuration
+available, and the acceptance on the laptop and iPad is not reproducible here.
+The difference is therefore in the browser, not the test code. **The cause is not
+known.** Candidates, none of them verified:
+
+1. A retail Chrome/Edge differs from Playwright's open-source Chromium build, for
+   instance through server-delivered feature experiments that an offline test
+   build does not receive, so large values may be handled differently.
+2. The platform (Windows versus Linux) differs in some limit.
+3. Large values are being moved out of the database record into separate files,
+   so the limit on the message no longer applies. On Windows this can be checked
+   from outside: look in the browser profile's `IndexedDB` folder for a
+   `…indexeddb.blob` directory growing while the probe runs.
+4. The laptop's 158 is a different patch release.
+
+Safari is a different engine (WebKit), so its result says nothing about
+Chromium either way.
+
+**What it changes.**
+
+- The statement "Chromium refuses ~127 MiB" was an over-generalisation of one
+  build. It has been corrected in the decisions, the schema notes, `CLAUDE.md`,
+  the migration proposal, and **the warning shown to users**, which wrongly named
+  Chrome, Edge and Android browsers.
+- The single-record limit is a real hazard where it applies (Playwright's
+  Chromium on Linux, and so any user on a build that behaves like it), but it is
+  **not universal and not present on either of the owner's devices at 170 MB**.
+- The case for the new storage no longer rests on the limit alone. Its remaining
+  arguments are write cost (every save of the original storage rewrites the whole
+  library) and memory (S3). Neither is yet measured on a device; tool version 2
+  measures the first.
+- The classification of the single-record limit as a *priority architectural
+  issue* is the owner's call and has not been changed. This evidence is the reason
+  to revisit it.
+
+## Tool version 2 (this commit)
+
+`tests/device/device-check.html` now:
+
+- reads every single-record probe **back in full** and reports write and read
+  times, so an "accepted" record is shown to be intact;
+- records the **exact browser identity** (brands, platform);
+- times, at the chosen size, **the original storage's shape**: the whole library as
+  one record, its first save, its load, and the cost of one small edit that
+  rewrites everything. This is the missing comparison with the rows above;
+- has an optional **"Find the single-record limit"** button that brackets the
+  limit to within 1 MB (memory-hungry; run last).
+
+## Requested from the owner
+
+1. On the **laptop**, the text of `chrome://version` (or `edge://version`),
+   including the "Command Line" and the variations line, and which browser it is.
+2. Re-run the check page (tool version 2) at **91 MB and 156 MB** on both devices,
+   then **"Find the single-record limit"** last. Send the copied results.
+3. Optionally, on Windows, whether a `.blob` folder grows under the profile's
+   `IndexedDB` directory during the 156 MB run.
+
+These results say nothing yet about Android or other desktop browsers.

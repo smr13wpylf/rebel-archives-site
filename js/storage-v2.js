@@ -5,7 +5,7 @@
    book and per chapter (layout and guarantees: js/store.js). The original
    database, `rebelArchives`, is never opened, written or altered here, so a
    library of any size is no longer a single value that the browser may refuse
-   (Chromium refuses one above ~127 MiB; see D-014).
+   (one Chromium build refuses one above ~127 MiB, others do not; see D-014).
 
    What this file guarantees, and tests/browser/storage-v2.browser.js proves:
 

@@ -72,7 +72,8 @@ as before or fully saved, never half (15–120 ms into a 150 MB save: as before;
 **What cannot be undone — read this.** There is no way back from the new storage
 to the original one in the app. For a library below the original storage's
 single-record limit it would be possible to build one; **for a library above it
-(~127 MiB in Chromium) reverting is impossible by definition**, because the
+(~127 MiB in the Chromium build where it was measured; not a limit on the owner's
+two devices at 170 MB) reverting is impossible by definition**, because the
 original storage cannot hold it. The portable `version: 1` JSON backup remains
 the escape hatch at any size, which is why its format is unchanged and tested
 byte for byte. An older build opened in the same browser sees *no books* (it knows
@@ -167,13 +168,22 @@ never treated as a duplicate of another empty one.
 
 ---
 
-## D-014 · PRIORITY ARCHITECTURAL ISSUE: the library cannot be saved above ~127 MiB in Chromium — 2026-12-01
+## D-014 · PRIORITY ARCHITECTURAL ISSUE: a library cannot be saved above ~127 MiB in some Chromium builds — 2026-12-01
+
+**Amended 2026-12-02: this is not a limit of every browser.** It was measured in
+one build only (Playwright's Chromium 158.0.8127.36 on Linux, in every launch mode
+tried). On the owner's Windows laptop (Chromium 158) and iPad (Safari 27.2) the
+device probe saved single records of 170 MB. The payloads are equivalent (the limit
+is on serialised size whatever the shape; five shapes were tried) and the cause of
+the difference is **unknown**. Details, and what is being asked of the owner:
+[DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md). The text below describes the
+build where it was measured.
 
 **Evidence (simulated: headless Chromium on Linux).** IndexedDB refuses a value
 larger than 133,169,152 bytes. A synthetic 121 MB library saved; 144 MB aborted
 with "The serialized keys and/or value are too large". The library is one
-record, so the whole library has that ceiling. The owner's 91 MB library is
-about 30% below it; **91 MB + 65 MB (156 MB) cannot be stored at all.** Ordinary
+record, so the whole library has that ceiling. In that build the owner's 91 MB library is
+about 30% below the limit and **91 MB + 65 MB (156 MB) cannot be stored at all.** Ordinary
 autosave hits the same wall as a library grows past it. Safari's behaviour is
 untested.
 

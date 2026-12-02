@@ -12,10 +12,11 @@
 </style></head><body>
 <h1>Writing Studio — device check</h1>
 <p class="sub">Runs on synthetic data only. It touches nothing of yours: this address has storage of its own.</p>
-<p class="warn">Keep this tab open and the screen awake until it finishes. Large sizes can take a minute and use a lot of memory; if the page reloads or Safari says it had a problem, <b>that is a result</b>: note it and try a smaller size.</p>
+<p class="warn"><b>“Find the single-record limit”</b> writes records of up to 400 MB and can exhaust memory on a phone or tablet: run it last, and expect the page to reload on small devices. Keep this tab open and the screen awake until it finishes. Large sizes can take a minute and use a lot of memory; if the page reloads or Safari says it had a problem, <b>that is a result</b>: note it and try a smaller size.</p>
 <div>
   Library size: <select id="size"><option>10</option><option selected>25</option><option>50</option><option>91</option><option>156</option></select> MB
   <button id="run">Run checks</button> <button id="wipe">Delete this page’s test data</button>
+  <button id="limit">Find the single-record limit</button> <span id="limitnote" class="info"></span>
 </div>
 <table id="rows"></table>
 <p><b>Results to send back</b> (copy all):</p>

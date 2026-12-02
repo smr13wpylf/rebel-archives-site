@@ -6,22 +6,26 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 ---
 
-# NEXT — real-device validation, then decide S2
+# NEXT — finish device validation, then decide S2
 
-S0 and S1 are built ([D-017](DECISIONS.md)). Before anything else:
+Run 1 (automatic benchmarks, both devices) passed: [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).
+Outstanding, in order:
 
-1. **Run [DEVICE_TESTING.md](DEVICE_TESTING.md)** on the laptop and the iPad, on
-   synthetic data and an isolated address. The most important numbers: the size at
-   which Safari refuses a single record, and whether the 156 MB case saves.
-2. Over HTTPS: open the deployed preview once and confirm the app and service
-   worker load under the Content-Security-Policy (D-016).
-3. **Only then** decide **S2** (migrating an existing library: copy, verify,
-   switch, with a recovery file). It needs your explicit approval and a good iPad
-   result. Do not start it before both.
+1. **Re-run the check page (tool version 2)** at 91 and 156 MB on both devices, then
+   "Find the single-record limit" last; send `chrome://version` (or `edge://version`)
+   from the laptop. This settles why 170 MB was accepted and measures the original
+   storage's whole-library cost on the devices.
+2. **Manual application testing** (DEVICE_TESTING.md sections B and C): typing,
+   footnote, photo, kill the app, two tabs; then restore the 91 MB file and merge the
+   65 MB file through the app, on the iPad especially.
+3. **HTTPS**: open the deployed preview once and confirm the app and service worker
+   load under the Content-Security-Policy (D-016).
+4. **Only then** decide **S2** (migrating an existing library). It needs your explicit
+   approval and a good result from 1–3. **Do not start it before both.**
 
-Independent and unblocked: S3 (lazy loading, for iPad memory), once S1 has
-device results. S4 (image deduplication) stays a future milestone needing
-separate approval. Phase 3 (book metadata) can proceed; remember `sanitizeBook()`.
+Re-weigh D-014's "priority" once step 1 is in. S4 stays a future milestone needing
+separate approval. S3 (lazy loading) is unblocked but waits on device memory data.
+Phase 3 (book metadata) can proceed; remember `sanitizeBook()`.
 
 ---
 

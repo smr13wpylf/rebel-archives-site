@@ -1,7 +1,7 @@
 # Status
 
 **Branch:** `claude/library-manager` · **Base:** `main` at `a2926cd`
-**Updated:** 2026-12-01 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
+**Updated:** 2026-12-02 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
 the previously approved version. `CACHE_VERSION` is v21.
@@ -65,6 +65,32 @@ Embedded pictures are untouched and original addresses stay in the stored text.
 page that runs on iPad Safari, sample-file generator) and
 [DEVICE_TESTING.md](DEVICE_TESTING.md).
 
+## Device results (owner-reported, real hardware) — [full record](DEVICE_TEST_RESULTS.md)
+
+Automatic benchmarks of the new storage against `d614fb4`, synthetic data, isolated
+LAN HTTP: **8 runs (25 / 50 / 91 / 156 MB on a Windows laptop with Chromium 158 and on
+an iPad with Safari 27.2), 56 of 56 checks passed.** The 156.4 MB library (103 books,
+722 records) saved and rebuilt on both; a chapter edit wrote one ~0.3 MB record
+(laptop 21–57 ms at 91–156 MB; iPad 7–113 ms); interrupted transactions were
+protected; conflicting saves were refused with `ConflictError`.
+
+| 156 MB library | Save | Reload | One edit |
+| --- | --- | --- | --- |
+| Windows laptop, Chromium 158 | 2080 ms | 977 ms | 57 ms |
+| iPad, Safari 27.2 | 975 ms | 624 ms | 113 ms |
+
+**Surprise: both devices saved single-record payloads up to 170 MB**, where the
+Linux Chromium used for development refuses anything above 133,169,152 bytes. The
+payloads are equivalent (five shapes, three build modes and field trials on/off all
+refuse here), so the cause is in the browser and is **unknown**; the earlier claim
+that "Chromium refuses ~127 MiB" was over-general and has been corrected everywhere,
+including the warning shown to users. See the
+[investigation](DEVICE_TEST_RESULTS.md#investigation-133-mb-refused-here-170-mb-accepted-there).
+
+**Still outstanding:** manual application testing; large-library restore and merge
+through the app on a device; HTTPS and the service worker under the page policy;
+migration of an existing library (S2, not started, gated).
+
 ## Measurements (headless Chromium on Linux; **not** a device result)
 
 91 MB library, synthetic, this machine:
@@ -109,15 +135,20 @@ analysing 156 MB of libraries took about 1.1 s in Node and about 1.3 s in the
 page; building and verifying a 91 MB recovery file about 1 s; a 115 MB result
 saved in under a second.
 
-**Not exercised:** a *real* storage quota (the override is not honoured for a `file://` origin here; an injected `QuotaExceededError` is used and the test says so); the service worker and policy over HTTPS (only `file://` was tested; an attempt to serve locally was declined by the sandbox, so it is unverified); the library changing between the recovery download and the
+**Not exercised in the container:** a *real* storage quota (the override is not honoured for a `file://` origin here; an injected `QuotaExceededError` is used and the test says so); the service worker and policy over HTTPS (only `file://` was tested; an attempt to serve locally was declined by the sandbox, so it is unverified); the library changing between the recovery download and the
 write (needs a second tab); a *real* quota failure other than the size ceiling;
 anything on iPad or Safari.
 
 ## Blockers and decisions needed
 
-**1 · PRIORITY ARCHITECTURAL ISSUE: the library cannot exceed ~127 MiB in
-Chromium** ([D-014](DECISIONS.md)). Mitigated, not solved: the new storage
-(S1) has no such ceiling and saves the 156 MB case, but it is off by default,
+**1 · PRIORITY ARCHITECTURAL ISSUE (to be re-weighed): a library cannot exceed
+~127 MiB in *some* Chromium builds** ([D-014](DECISIONS.md)). Not universal: the
+owner's laptop and iPad saved 170 MB single records. It remains a real hazard for
+any user on a build that behaves like the Linux one, and the case for the new
+storage also rests on write cost (every save of the original storage rewrites the
+whole library), which tool version 2 now measures on a device. Whether this stays
+"priority" is the owner's call once those numbers are in. The new storage (S1)
+has no such ceiling and saves the 156 MB case, but it is off by default,
 only for a library that starts there, and **one-way** ([D-017](DECISIONS.md)).
 Existing libraries (S2) wait for your explicit approval and a successful
 iPad run of [DEVICE_TESTING.md](DEVICE_TESTING.md). Proposal:

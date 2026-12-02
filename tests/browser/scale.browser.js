@@ -1,7 +1,7 @@
 /* Merge at the owner's scale, through the real UI. Synthetic and deterministic.
      A  ~91 MB library + a ~30 MB file: the result (~115 MB) fits, and must save.
      B  ~91 MB library + a ~65 MB file = ~156 MB combined: the result (~150 MB)
-        exceeds the ~127 MiB Chromium allows for one IndexedDB value. It must
+        exceeds the ~127 MiB that THIS Chromium build (Playwright's, Linux) allows for one IndexedDB value (D-014: other browsers saved more). It must
         either save, or warn beforehand, fail safely with the real reason, and
         leave everything unchanged. It must never hang. If storage is ever split
         per book, B should flip to "saved" and this test keeps passing.
