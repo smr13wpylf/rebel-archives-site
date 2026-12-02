@@ -105,6 +105,16 @@ A blocked `srcset` candidate also suppresses its `src`. Chromium reports a block
 request to DevTools as attempted-then-failed; what is asserted is that none
 *reached* the network.
 
+**Addendum, 2026-12-02: the premise was wrong over http(s).** "The app loads no images from
+its own origin" is true on `file://` only: `<link rel="icon">` is a same-origin image, and
+`img-src data: blob:` refused it on any served origin (a console error on every load, and a
+lost tab icon the live site has today). Fixed without touching the policy: the tab icon is a
+48 px embedded `data:` PNG. **Still open:** `<link rel="apple-touch-icon">` is refused the same
+way in Chromium. iOS's handling of the Home Screen icon under a page policy is unverified, and
+a `data:` icon there is also unverified, so it is left as a file reference until the iPad shows
+what happens (DEVICE_TESTING.md §H step 2). If it fails, the choice is a data: icon or
+`'self'` in `img-src`; `'self'` reopens the `file://` network-share concern above.
+
 **Not covered.** An HTML *export* has no policy of its own, so opening one
 fetches any remote pictures in it. Remote pictures in older chapters will show as
 broken until a deliberate "load remote images" choice is built (not built).
@@ -197,9 +207,11 @@ hijacked. Both were demonstrated, not assumed.
 - Chromium logs a console error for each inline handler its parser meets under
   this policy, even in an inert document. That is the policy reporting, and a
   hostile chapter announces itself that way.
-- Not verified over HTTPS with the service worker (only `file://` was
-  exercised): `worker-src`, `manifest-src` and `connect-src` are set to allow it,
-  but check it on the deployed origin before relying on it.
+- Service worker under the policy: checked 2026-12-02 over `http://127.0.0.1` in
+  Chromium (`tests/browser/service-worker.browser.js`): registers, caches all shell
+  files, loads and saves offline. **Not** checked in Safari, on a real HTTPS origin or
+  in the installed Home Screen app. That check found D-018's premise wrong; see its
+  addendum.
 
 **Convention.** Never add inline `<script>`, inline `onclick=` or similar to
 `index.html` or generated markup: the policy will refuse it. Test tooling must

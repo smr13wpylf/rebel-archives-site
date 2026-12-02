@@ -153,6 +153,65 @@ real thing. Any address works, new storage on or off; use a synthetic book.
 
 Anything different from "Expected" is a result: note the step, the iPad and iOS version.
 
+## G. Library Manager on the original storage (rehearsal for the real consolidation)
+
+B and C above test the experimental storage. **Consolidating your real libraries uses the
+original storage**, the default, so rehearse that with the synthetic files first. Same set-up as C
+(`make-sample.js`, then `serve.js 8082` on a port nobody has used) but **no `?storage=` flag**.
+Do all of it on the iPad, then once on the laptop.
+
+1. **Restore into an empty library.** Open `…/index.html`, **Import** the 91 MB file, pick
+   **Restore entire library**. Note the time, whether the page stays responsive, and whether it
+   *saves* (the iPad accepted 170 MB single records in the device check; this is the first time
+   the app itself has been asked). Reload: all books are there.
+2. **Cancel changes nothing.** Import the 65 MB file, get as far as the preview, **Cancel**.
+   Reload: the library is exactly as after step 1 (same book count and a spot-checked chapter).
+3. **Merge.** Import the 65 MB file, pick **Merge into this library**, answer the title-only
+   questions, **Download recovery file**, tick the box, **Apply merge**. Expect a success message
+   only after the save finishes. Reload: still there.
+4. **Merge the same file again.** Expect "Nothing to merge".
+5. **The recovery file is real.** Open the downloaded `rebel-archives-recovery-….json` in
+   **Compare** (toolbar). Compare it with the library now: the chapters the merge added should show as present only on the current side.
+6. **Undo by restore.** Restore that recovery file (typed confirmation). Expect the pre-merge library.
+7. **Keep typing.** Open a chapter and type; reload; the words are there. Note how long a keystroke
+   save takes to *feel* (the original storage rewrites everything on each save).
+8. **Backup all** at the end and open it in Files: a normal `.json`.
+
+Report: size of each step's pause, anything that failed, and where. **If a save is refused,
+that is a result, not a mistake:** say which step and the file size.
+
+**Before doing this with your real libraries** (the app cannot enforce these):
+- Run **Backup all** on *every* device first, store each file outside the browser (Files, iCloud
+  Drive, a laptop), and open each once in **Compare** on another origin to prove it reads.
+- Choose the destination deliberately: merge and restore write to the library you are in. The
+  other library is only read.
+- Do not clear Safari website data, delete the Home Screen app or reinstall until the combined
+  library has been backed up and checked.
+
+## H. HTTPS, the service worker and offline
+
+The container tested this over `http://127.0.0.1` (`tests/browser/service-worker.browser.js`:
+registers under the page policy, installs all 11 shell files, loads and saves with the network
+gone). That is Chromium, not Safari, and not a real certificate.
+
+**Needs a real HTTPS origin.** `serve.js` over Wi-Fi is plain HTTP, so the service worker is
+deliberately off there. Options that do not deploy `main`: (a) an HTTPS tunnel to the isolated
+test server on the laptop, e.g. `cloudflared tunnel --url http://localhost:8080` (anyone with the
+URL can reach `serve.js` while it runs; it serves only the app and synthetic files; stop it
+afterwards); or (b) the real site once you have approved a deploy. Use a fresh origin so nothing
+of yours is involved.
+
+1. Open the HTTPS address in Safari. The app loads; reload once so the worker takes control.
+2. **Add to Home Screen.** **Look at the icon**: it should be the app's icon, not a grey page
+   thumbnail. (Open question: the page policy refuses `icons/icon-192.png`, the
+   `apple-touch-icon`, in Chromium; whether iOS applies the policy to the Home Screen icon is
+   untested. If the icon is missing, tell me: the fix is a one-line policy or markup change.)
+3. Open the Home Screen app, create a book, type something. Close it fully (app switcher).
+4. **Airplane mode on**, open the Home Screen app. Expect: it opens, the book is there, typing saves.
+5. Airplane mode off, reopen: still there. (Home Screen app and Safari tab have **separate**
+   storage on iOS; a book made in one will not appear in the other. That is expected.)
+6. Tab icon in Safari: the app's icon (this one is embedded and should always show).
+
 ## D. If something goes wrong
 
 - The app and the check page never delete anything outside their own origin.

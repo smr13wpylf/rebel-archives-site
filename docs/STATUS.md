@@ -4,7 +4,7 @@
 **Updated:** 2026-12-02 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v25.
+the previously approved version. `CACHE_VERSION` is v26.
 
 ## Start here (for a fresh session)
 
@@ -19,7 +19,7 @@ separate-record storage (S1, **off by default**, `?storage=v2`), device-testing 
 **The footnote/caret bug is fixed for a collapsed caret on the iPad (repair 2, Run 3);
 selected-word insertion and the other editor checks are still to confirm there.**
 `node tests/run-all.js` (see CLAUDE.md for the
-Playwright path) passes **16 suites** (Chromium only); `--scale` adds the 156 MB suites.
+Playwright path) passes **17 suites** (Chromium only); `--scale` adds the 156 MB suites.
 
 **Hard gates, do not cross without the owner:**
 - **S2** (migrating an existing library to the new storage): needs explicit approval *and*
@@ -31,7 +31,7 @@ Playwright path) passes **16 suites** (Chromium only); `--scale` adds the 156 MB
 1. **Owner: the remaining manual editor checks on the iPad**: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad) (selected-word note first, then numbering between notes, Cancel, hardware shortcut, the other tools, the heading-on-a-footnoted-paragraph case, reload/backup/import). `?diag=1` stays available if anything misbehaves ([§E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics)).
 2. Owner: re-run the device check page (tool v2) **on the iPad** at 91 and 156 MB; the
    iPad's original-storage edit time is the missing number.
-3. Owner: manual app testing, large restore + merge on a device, HTTPS + service worker.
+3. Owner: manual app testing, then **large restore + merge on the original storage** ([DEVICE_TESTING.md §G](DEVICE_TESTING.md#g-library-manager-on-the-original-storage-rehearsal-for-the-real-consolidation), the rehearsal for consolidating real libraries) and **HTTPS + service worker + offline** ([§H](DEVICE_TESTING.md#h-https-the-service-worker-and-offline)). Container result 2026-12-02: the worker registers, caches all 11 shell files and works offline under the page policy in Chromium over `127.0.0.1`; this found and fixed a refused tab icon (D-018 addendum). **Open:** the Home Screen `apple-touch-icon` is refused by the policy in Chromium; iOS behaviour unknown, check in §H step 2.
 4. Then decide S2, and plan S3 (lazy loading), whose motivation now includes the slower
    start-up of the new storage.
 

@@ -22,6 +22,7 @@ const suites = [
   ['browser', 'browser/storage-legacy.browser.js'],
   ['browser', 'browser/storage-v2.browser.js'],
   ['browser', 'browser/privacy.browser.js'],
+  ['browser', 'browser/service-worker.browser.js'],
   ['browser', 'browser/device-check.browser.js']
 ];
 if (scale) suites.push(['node', 'merge.scale.test.js'], ['browser', 'browser/scale.browser.js'], ['browser', 'browser/storage-v2-scale.browser.js']);

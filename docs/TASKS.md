@@ -22,10 +22,12 @@ Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remain
    the single-record limit" last. The iPad's *original-storage* one-edit time is the
    missing number for deciding priority there. (Laptop v2 results are in
    [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).)
-3. **Manual application testing** (DEVICE_TESTING.md B and C): typing, photo, kill the
-   app, two tabs; then restore the 91 MB file and merge the 65 MB file through the app.
-4. **HTTPS**: open the deployed preview once and confirm the app and service worker load
-   under the Content-Security-Policy (D-016).
+3. **Manual application testing on the original storage** (DEVICE_TESTING.md **G**): restore
+   the 91 MB file, cancel, merge the 65 MB file, re-merge, recovery file, undo by restore.
+   (B and C cover the experimental storage and are optional now.) Do G before touching real libraries.
+4. **HTTPS + offline** (DEVICE_TESTING.md **H**). There is no deployed preview of this branch
+   (Pages deploys `main` only): use a tunnel to the test server, or ask for an approved deploy.
+   Container-side check done (127.0.0.1, Chromium). Check the Home Screen icon (D-018 addendum).
 5. **Only then** decide **S2** (migrating an existing library). Needs explicit approval
    and a good result from 1-4. **Do not start it before both.**
 

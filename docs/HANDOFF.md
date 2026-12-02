@@ -14,7 +14,7 @@ is *worth*, and the traps already fallen into.
 - Built: Library Manager (compare, import modes, merge, restore), imported-HTML security fix
   and remote-image block, storage seam (S0), separate-record storage (S1), device-testing
   tooling, editor caret/footnote repair, optional local caret diagnostics.
-- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **16 suites**;
+- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **17 suites**;
   `--scale` adds the 156 MB suites.
 
 ## How much to trust each thing
@@ -25,6 +25,7 @@ is *worth*, and the traps already fallen into.
 | Capability | Chromium (container) | Windows laptop (owner) | iPad Safari 27.2 (owner) |
 | --- | --- | --- | --- |
 | Library Manager: compare, import, merge, restore | tested, incl. 156 MB | not tested | **not tested** |
+| Service worker + page policy + offline | tested over `http://127.0.0.1` (secure context): registers, caches 11 files, loads and saves offline | not tested | **not tested**; real HTTPS origin and Home Screen app untested ([§H](DEVICE_TESTING.md#h-https-the-service-worker-and-offline)). Home Screen `apple-touch-icon` refused by the policy in Chromium (D-018 addendum) |
 | Imported-HTML security, remote-image block | tested (29 hostile vectors; the page policy alone stopped every script with the cleaner off; both off = hijacked) | not tested | **not tested**; HTTPS + service worker under the policy **not tested anywhere** |
 | New storage (S1): saves, edits, aborts, two tabs, 156 MB | tested | **device check passed** (Runs 1-2) | **device check passed** (Run 1); v2 numbers not yet taken |
 | Bulk import of several text files | tested (26 checks) | not tested | **unconfirmed** ([§F](DEVICE_TESTING.md#f-bulk-import-on-the-ipad)) |
@@ -42,7 +43,7 @@ the assistant ran none of the device tests).
    (selected word first).
 2. **Owner:** device check page v2 on the **iPad** at 91 and 156 MB, then "Find the
    single-record limit" last.
-3. **Owner:** large restore + merge through the app on a device; HTTPS + service worker.
+3. **Owner:** large restore + merge through the app **on the original storage** ([§G](DEVICE_TESTING.md#g-library-manager-on-the-original-storage-rehearsal-for-the-real-consolidation)); HTTPS + service worker + Home Screen icon ([§H](DEVICE_TESTING.md#h-https-the-service-worker-and-offline)). There is no deployed preview of this branch: Pages deploys `main` only, so §H needs a tunnel or an approved deploy.
 4. **Then decide S2** (migrating an existing library): explicit owner approval **and** a good
    result from 1-3. **Not started. Do not start it without both.**
 5. Planning only: S3 (lazy loading; also the ~6x slower start-up of the new storage), S4
