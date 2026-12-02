@@ -25,7 +25,7 @@ is *worth*, and the traps already fallen into.
 | Capability | Chromium (container) | Windows laptop (owner) | iPad Safari 27.2 (owner) |
 | --- | --- | --- | --- |
 | Library Manager: compare, import, merge, restore | tested, incl. 156 MB | not tested | **not tested** |
-| Imported-HTML security, remote-image block | tested (29 hostile vectors; both layers shown to hold alone) | not tested | **not tested**; HTTPS + service worker under the policy **not tested anywhere** |
+| Imported-HTML security, remote-image block | tested (29 hostile vectors; the page policy alone stopped every script with the cleaner off; both off = hijacked) | not tested | **not tested**; HTTPS + service worker under the policy **not tested anywhere** |
 | New storage (S1): saves, edits, aborts, two tabs, 156 MB | tested | **device check passed** (Runs 1-2) | **device check passed** (Run 1); v2 numbers not yet taken |
 | Bulk import of several text files | tested (26 checks) | not tested | **unconfirmed** ([§F](DEVICE_TESTING.md#f-bulk-import-on-the-ipad)) |
 | Footnote lands at the caret | tested incl. emulations | not tested | **confirmed, collapsed caret** (Run 3); selected word **unconfirmed** |
