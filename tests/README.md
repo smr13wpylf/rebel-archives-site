@@ -24,12 +24,16 @@ named application directories, not `tests/`).
 | `browser/merge.browser.js` | Playwright | merge UI, side-by-side, inert markup, atomic write, repeat |
 | `browser/restore.browser.js` | Playwright | restore gates, validation, id preservation |
 | `browser/security.browser.js` | Playwright | 29 hostile vectors through every render path; legitimate content unchanged; both defence layers |
-| `store.test.js` | Node | record layout: split/join/diff, byte-identical backup, 2,000-step simulation |
+| `store.test.js` | Node | record layout: split/join/diff, byte-identical backup, 2,000-step simulation; unloaded-chapter stand-ins (never written, never changed, never serialised) |
 | `device/serve.test.js` | Node | the device server serves only what it should |
 | `browser/editor-selection.browser.js` | Playwright | footnotes and toolbar tools act at the caret (natively, under WebKit's focus behaviour, with touch); numbering; save/reload/export/backup round trip |
 | `browser/diag.browser.js` | Playwright | the local caret diagnostics: off by default, the three moments in order, positions only, no network |
 | `browser/storage-legacy.browser.js` | Playwright | the original storage is unchanged |
 | `browser/storage-v2.browser.js` | Playwright | the new storage: off by default, atomic, two tabs, stale builds, quota |
+| `browser/l0.browser.js` | Playwright | D-026 L0: cards print recorded counts and parse nothing, the background pass corrects counts in memory and writes nothing, Compare and a cancelled import give their memory back, the saved report is unchanged |
+| `browser/l0-progress.browser.js` | Playwright | L0 validation: stale/imported counts credit nothing and leave `updatedAt`, `dailyProgress` and every chapter untouched; real typing credits exactly the typed words; an idle tab cannot overwrite or break another tab's edit, on both storages. `--repo DIR` runs it against another checkout |
+| `browser/generations.browser.js` | Playwright | D-025 P1: the real storage module on generation databases, the pointer reader, the operation lock (30 simultaneous races), the room check, the activation reference's final-check-in-the-write (30 races, a counterexample), SIGKILL while an operation is recorded, the real `bf6eaf8` build meeting a schema-2 anchor, unloaded chapters |
+| `generations.test.js` | Node | the table of states `classify()` reports, lock decisions, room decisions (pure) |
 | `browser/privacy.browser.js` | Playwright | remote images are not fetched; embedded ones are |
 | `browser/device-check.browser.js` | Playwright | the iPad check page runs and passes in Chromium |
 | `browser/storage-v2-scale.browser.js` | Playwright, minutes | the 156 MB case on the new storage, with measurements |

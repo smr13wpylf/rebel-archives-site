@@ -34,7 +34,8 @@ js/batch.js          import sessions: statuses, file classes, fingerprints, dupl
 js/backup.js         large-library backup: streaming writer, per-book checksums, parts, byte-span reader and set assembly; pure, runs in Node too (D-024)
 js/merge.js          merge planning and restore validation; pure, runs in Node too
 js/store.js          record layout (split/join/diff) for the new storage; pure, runs in Node too
-js/storage-v2.js     the experimental separate-record storage; off by default
+js/storage-v2.js     the experimental separate-record storage; off by default; reads generation databases (D-025 P1), never writes a pointer
+js/generations.js    generation discovery, the operation lock and the storage-room check (D-025 P1); read-only in the app, no activation
 js/diag.js           optional local caret diagnostics (?diag=1); positions only, no network
 tests/               fixtures, engine and browser suites (never published); tests/design/ = measurements for D-025/D-026, not in run-all
 css/styles.css       all styling, themed with CSS custom properties
@@ -86,6 +87,8 @@ behaviour is a regression, however much cleaner it reads.
   real-device test (D-017). It never touches the original database.
 - The caret is committed once at the first toolbar contact (`beginTool`) and nothing read later may replace it; do not go back to "take the live selection when asked" (D-019). Platform behaviour that cannot be reproduced here (iPad Safari) is **unverified until the device confirms it**: say so.
 - Any tool that changes the editor must call `restoreSelection()` first (and insert through a Range captured *before* any dialog or picker opens), never `editor.focus()` alone: focusing a contenteditable with no selection puts the caret at the start of the chapter (D-019).
+- **Nothing writes to storage unless a person caused it.** No background pass, timer or housekeeping may save: the original storage replaces the whole library with no conflict check (an idle tab with an older copy erases another tab's edit), and in the new storage any write moves the generation and makes another tab's real edit fail. Derived values (word counts, catalogue summaries) are corrected in memory and go out with the next save a person causes (D-026 L0). An operation that writes many records takes the operation lock (D-025 P1).
+- A word-count change is not writing: recounting, importing, merging and classifying never touch `dailyProgress` or `updatedAt` (`tests/browser/l0-progress.browser.js`).
 - Images in chapters must be embedded (`data:`): the policy refuses remote ones
   (D-018).
 

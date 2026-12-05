@@ -8,6 +8,13 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 # NEXT — owner verification on the iPad, then decide S2
 
+0000. **Next approval gate (recommended): D-025 P2 review, scoped.** L0 and P1 are built and green (headless Chromium on Linux only). Before P2, in
+   this order: (a) the owner uses the app on the Windows laptop as usual and says whether it opens and edits as before (L0 changes the shelf's counts and
+   start-up; P1 changes nothing visible); (b) a dedicated **Brave test profile** (never the research library) is set up for the real-device test; precise
+   instructions will be given when P2 has something to test there; (c) approve **P2 only for staged Restore into synthetic or test-profile libraries**
+   behind `?staged=1`, with activation in a real library requiring its own separate approval. D-026 L1 (catalogue read path) follows P2 as D-026
+   already orders. Not approved: P2, L1, S2, S4, deletion tooling, Phase 3 UI. Added to the roadmap this session: a future **provenance of text**
+   requirement (original writing / imported research / revisions / AI-generated, only where reliably identifiable) in [PHASE3_METADATA.md §7](PHASE3_METADATA.md).
 000. **Review D-025 / D-026 / Phase 3 proposals** (written 2026-12-05, **not implemented**): [DECISIONS.md D-025, D-026](DECISIONS.md), [PHASE3_METADATA.md](PHASE3_METADATA.md). Nothing in the storage layer may change until the owner approves D-025's phases.
 00. **Large backups on the real device** ([DEVICE_TESTING.md §L](DEVICE_TESTING.md#l-large-backups-and-restores-on-brave-windows-and-the-ipad), D-024). **Owner-reported done for generation**: Brave/Windows produced a five-part and then a nine-part >1 GB backup ([Run 4](DEVICE_TEST_RESULTS.md)). **Still open on the device:** run **Check a backup…** on the nine files; restore them into a *separate profile*; note any multiple-downloads prompt and the manifest-download message; the iPad. **Not established:** that a real backup restores, that the files verify independently, that the import converted the source documents faithfully. The staged restore is now designed as **D-025** (proposal).
 

@@ -1,10 +1,30 @@
 # Status
 
 **Branch:** `claude/library-manager` · **Base:** `main` at `a2926cd`
-**Updated:** 2026-12-05 (second session) · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
+**Updated:** 2026-12-05 (third session: D-026 L0 and D-025 P1) · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v30.
+the previously approved version. `CACHE_VERSION` is v33.
+
+## D-026 L0 and D-025 P1 (2026-12-05, owner-approved; separate commits)
+
+The owner approved D-025 option F **as direction only** and two implementation phases: **D-026 L0** (app-only) and **D-025 P1** (reader and
+instruments, no behaviour change). Standing restrictions: no deployment, no merge into `main`, no S2 migration, no S4, no automatic deletion,
+no activation of a generation in a real library, no P2 or L1 without a further review. Everything below is **headless Chromium on Linux**, not
+a device result.
+
+* **L0** ([DECISIONS.md D-026 addendum](DECISIONS.md)): the shelf prints recorded counts and parses nothing at start-up (9,177 → 0
+  `DOMParser` calls); start-up 7.5 / 11.4 / 19.8 s → 3.0 / 4.1 / 6.2 s at 0.5 / 1 / 2 GB; a background pass corrects counts **in memory only and never
+  writes** (the first L0 commit did, and in the original storage that lost another tab's edit: found by the owner-requested validation and
+  fixed in a separate commit); heap after closing Compare / cancelling Import returns to idle (was 2–3×). Backups before/after differ only
+  in `lastTotalWords` (explained) and in the one book the harness edits on purpose, where the old build credited the whole stale count
+  (≈36,000 words) as written today for one keystroke and the new one credits nothing.
+* **P1** ([D-025 addendum](DECISIONS.md)): the storage module takes a database name and follows an anchor's pointer; older builds refuse
+  schema 2; an operation lock (`meta/op`, Web Locks + heartbeat), an advisory storage-room check, leftover/incomplete/abandoned detection
+  in plain words, unloaded-chapter stand-ins, and a **test-only** reference of the switch protocol that proves the final check and the
+  fence are one transaction. **Nothing activates, migrates, deletes or writes schema 2 in any library.**
+* **Tests:** 27 suites green (23 earlier + `generations.test.js`, `l0.browser.js`, `l0-progress.browser.js`, `generations.browser.js`).
+* **Recommended next gate:** see [TASKS.md](TASKS.md) item 0000.
 
 ## D-024 — large-library backups (2026-12-05)
 
@@ -302,7 +322,7 @@ untested.
 **3 · Saving still rewrites the whole library** (439 ms and 391 MB of heap at
 91 MB). Not failing; part of the same decision as blocker 1.
 
-**4 · Proposals awaiting the owner's decision (2026-12-05), none implemented.**
+**4 · Proposals (2026-12-05). D-026 L0 and D-025 P1 are implemented (see the section at the top); D-025 P2+, D-026 L1+ and Phase 3 are NOT approved.**
 [D-025](DECISIONS.md): staged, generation-based restore/merge (approve direction; approve P1 only; accept ≈2× temporary disk;
 say whether a second profile/device exists for the first real run). [D-026](DECISIONS.md): lazy loading in phases L0–L4 (L0
 is app-only and low risk). [PHASE3_METADATA.md](PHASE3_METADATA.md): book metadata, gated on D-025 P1 and D-026 L1.

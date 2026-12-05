@@ -228,7 +228,7 @@ existing `storage-v2.browser.js` needed no change; `backup.browser.js` gained on
 
 ## D-025 · PROPOSAL (not built): safe restore, merge and consolidation of very large libraries — staged generations with one small atomic switch — 2026-12-05
 
-**Status: PROPOSED for the owner's review. Nothing in the storage layer, the app or the backup format has changed.** Written before
+**Status: direction (option F) approved by the owner 2026-12-05 as architecture only; P1 IMPLEMENTED (see the addendum at the end of this decision); P2 and later are NOT approved. Nothing activates, migrates, deletes or replaces any library; the backup format is unchanged.** Written before
 any implementation, as the owner asked. It extends D-024's "staged restore" sketch and resolves the question it left open
 (§"Restore architecture, and its honest limit"). The prototype and measurements below are in `tests/design/` and are **not** part
 of the app or of `run-all`.
@@ -433,6 +433,93 @@ Each phase is independently shippable, gated by the owner, and leaves the previo
 Nothing in this proposal has run on Brave/Windows or an iPad. The prototype uses raw IndexedDB with the new storage's layout and
 does not exercise `storage-v2.js` writes into a generation database. The owner's 5- and 9-part backups are owner-reported;
 restoring them has not been attempted by anyone. Quotas, eviction and kill behaviour on real devices are unknown.
+
+### D-025 addendum — P1 built and tested (2026-12-05)
+
+**Approval, as given:** option F as architectural direction; ≈2× temporary storage accepted only if available storage is checked before
+staging, estimates are labelled advisory, insufficient storage causes a safe refusal, previous generations are never deleted
+automatically and downloaded recovery backups stay independent of browser storage. It does **not** authorise activation, migration,
+deletion or replacement of any existing library, and P2 is not approved. **P1 may not activate a generation, write schema 2 into an
+existing user library, migrate existing records or change normal library behaviour.**
+
+**What P1 is** (commit `c0dac20`; app files `js/store.js`, `js/storage-v2.js`, new `js/generations.js`, one notice in
+`js/app.js`; `CACHE_VERSION` v33):
+
+* `storage-v2.js` takes a database name (`anchor`, `target`, `createIfMissing`); `openDatabase(name, {create:false})` opens a database
+  only if it exists, by aborting the version-change that would have created it, so **looking never creates**; `readHeader`; a
+  pointer-following reader: an anchor whose `control` is `{schema:2, active:"<generation>"}` makes this build open that generation, a build
+  from before P1 refuses it (`NewerSchemaError`, tested against the real `bf6eaf8` build); a generation is opened only if it exists,
+  has its `library` and `control` records, and is not marked `retiredTo`. Every save judges the `control` record it reads **inside its own
+  transaction** and refuses (`NewerSchemaError`, `RetiredError`, `ConflictError`); it **preserves every control field it did not mean to
+  change**, and for today's schema-1 libraries it writes exactly the same `{schema, gen, updatedAt}` as before. Nothing in the app writes
+  a pointer or `retiredTo`.
+* `generations.js`: `inspect()` (what databases exist beside the anchor, what each is, what an unfinished operation left, in the plain
+  words D-025 §3 promised, every finding labelled "nothing was changed"); `acquire()` (the operation lock); `estimate()`/`preflight()`
+  (storage room, always labelled advisory; unknown is "ask", never a guess); `requestPersistence()` (never called in P1).
+* `store.js`: **unloaded-chapter stand-ins** for D-026's catalogue: an object that throws when its text is read, is never written
+  implicitly, is refused if changed (`unloaded-changed`), and cannot be serialised into a backup as an empty chapter.
+* The app reads (`inspect()`) at start-up on the new storage and, only if an earlier operation did not finish, shows one dismissible
+  sentence. It deletes nothing and offers no button.
+* **Test-only** `tests/lib/activation-reference.js` is the switch protocol below, so it can be proven against the real module. It is not
+  published and nothing in the app calls it.
+
+**The switch protocol, so that no write can slip between the last check and the switch.** The property that matters: the final
+check ("has the library changed since the copy was verified?") and the write that makes every other tab refuse to save are **the same
+IndexedDB transaction**. IndexedDB runs read-write transactions that share an object store one after another, so no save can be
+interleaved between a check and the write in the same transaction; every earlier check is advisory, this is the guarantee.
+*First switch* (the library is the anchor itself): one transaction on the anchor reads `control` and the operation record and, only if
+`control.gen` equals the generation the copy was verified against, no pointer is set and the operation record is still this operation's,
+writes `{schema:2, gen+1, active, previous}`. *Later switch* (the library is a generation): transaction **A** on that generation does the
+same check against its `control.gen` and writes the retire marker `retiredTo` (`gen+1`), after which nothing can write there and
+nothing written before A was missed; transaction **B** on the anchor moves the pointer, checking inside it that the pointer still names the
+retired library and the operation record is still ours. A crash between A and B is a state the reader and `inspect()` recognise
+(read-only, "interrupted", with *Finish* or *Keep the previous library* = remove the marker in one small transaction). Unloaded content
+cannot be affected: the switch does not read or write chapters, and a library of stand-ins refuses to save a changed stand-in. **Not a
+claim about P2's code, which does not exist; a claim about the protocol and the reference.**
+
+**One deliberate difference from §2/§5:** the operation record is its **own key `meta/op`** in the anchor, not a field of `control`.
+Writing it does not move `control.gen`, so taking the lock can never make another tab's ordinary save conflict; the lock stops
+*operations*, and activation (not editing) is what refuses when someone edited meanwhile (§5c, unchanged). Stale handling as §5a: a record
+with no heartbeat for 10 minutes, or whose Web Lock (`rebel-archives-op:<id>`, held for the life of the holder's page where the browser
+has Web Locks) is gone, is **shown as abandoned and refused**; it is replaced only by an explicit take-over naming that record's id.
+
+**Tests** (`tests/generations.test.js`, `tests/store.test.js`, `tests/browser/generations.browser.js`; isolated synthetic databases whose
+names cannot collide with a library; **headless Chromium on Linux**; the SIGKILL and older-build cases run a real browser process / a real
+`git archive bf6eaf8` build):
+
+| Required test | Result |
+| --- | --- |
+| Concurrent edit between activation validation and the activation transaction | **Activation refuses** (`library-changed`, found gen 2, verified at 1); the pointer is not set, the edit is intact, the staged copy is kept. **Counterexample kept as a test**: checking in one transaction and switching in another **loses** the edit (it ends up only in the superseded library) — why the check is inside the write |
+| …at the same instant (save in tab A, activation in tab B) | **30 races, varied start offsets (split in the run recorded; it varies between runs): 5 ended "edit saved, activation refused", 25 "activated, the save refused"; 0 lost edits, 0 both, 0 neither** |
+| Two tabs acquiring the lock simultaneously | **30 simultaneous attempts: exactly one winner every time**, the loser told who holds it (19 / 11 split) |
+| Stale tabs saving | A tab that loaded the library before a switch is refused (`RetiredError`) with a plain message and writes nothing into the superseded library; a tab bound to a generation after its retire marker likewise; a read-only (interrupted) library is readable and refuses writes; a no-op save from a stale tab writes nothing (so it cannot harm) |
+| Interrupted operations | **SIGKILL of the whole browser**, mid-staging (2 of 91 books written, no `control`) and after staging finished but before any switch: reopening shows the library exactly as it was, the operation as abandoned, the copy as incomplete / complete-not-active, **nothing deleted**, a plain sentence in the app, normal editing and saving; a new operation is refused until the abandoned one is explicitly taken over |
+| Insufficient storage | Estimate injected at 50 MB free vs 400 MB needed: refused **before anything is created** (no database, no operation record); 10 MB allowed; a failing estimate is "ask"; 0.5 GB vs 2 GB refused with the advisory wording |
+| Missing or incomplete generation databases | A pointer to a missing database → `MissingGenerationError` ("nothing has been changed or deleted"), the database is **not created by looking**, the pointer untouched; a generation with books but no `library`/`control` → `IncompleteGenerationError` |
+| Older app versions meeting newer schemas | The real `bf6eaf8` build opened after a switch shows "could not be opened… newer version… Nothing has been changed or deleted" and **no** library; its already-open tab is refused on save ("Not saved") and writes nothing into the superseded library; storage format 3 is refused by this build; schema 2 without a pointer is reported as damaged; a generation with a newer layout is refused |
+| Preservation of unloaded chapter content | A header edit on a book whose chapters are stand-ins writes the book record and `control` only; every stored chapter is **byte-for-byte unchanged**; changing a stand-in is refused and writes nothing; deleting such a book deletes its records without reading them; a stand-in cannot be serialised into a backup |
+| Real storage module against a generation database | A whole library saved into a generation and read back **byte-for-byte equal** (unknown fields, covers, notes, hostile markup, key order); an edit writes one chapter + `control`; two tabs on one generation conflict as ever; the anchor is not created by working on a generation |
+
+Counts: `store.test.js` 88, `generations.test.js` 39, `generations.browser.js` 102 checks, all passing. **Full regression with P1: 27 suites, all green.** **Start-up with P1 vs L0 alone, 1 GB:** 3.7 s → 4.0 s, settled
+heap 1,037 → 1,037 MB, `DOMParser` calls at the first card 0 → 0 (one run each; the difference is inside the run-to-run noise seen
+elsewhere in these tables); the baseline in the same session was 10.9 s and 1,037 MB. P1 adds no measurable start-up cost and no memory.
+
+**Newly discovered limitations.** (1) **The original storage has no conflict detection at all** (a blind whole-library put); everything
+D-025 guarantees applies to the **new storage only**, and anything automatic that writes in the original storage can overwrite another
+tab (this is how the first L0 commit lost an edit; see D-026's addendum). (2) The ownership of "who is alive" depends on Web Locks
+(`navigator.locks.query`), tested only in Chromium; without it a heartbeat alone decides, with the 10-minute threshold, and background tabs
+throttle timers, so a long-idle but healthy holder can be shown as abandoned (it is shown, never taken over). (3) `navigator.storage.estimate()`
+is the only room signal and is advisory; it varies by browser and may be coarse or unavailable (Safari, private modes); `persist()` is
+not called in P1, so whether a browser would evict is not addressed. (4) A refused stale tab keeps its unsaved text open but the person must
+copy it out (Backup all) — existing behaviour, not improved. (5) `indexedDB.databases()` is required for finding leftovers; where it is
+missing, only the databases the anchor names are looked at. (6) Nothing here was run in Brave/Windows or on the iPad.
+
+**Real-device test (not yet):** a dedicated Brave test profile on the Windows laptop, never the existing research library. Precise
+instructions are given when P2 reaches a stage worth testing on a device; P1 has no behaviour to test there beyond "the app still opens
+and edits as before", which the owner can confirm on the next ordinary use.
+
+**Not claimed:** nothing about activation in a real library (none exists), about P2's staging UI, about quota or eviction on real devices,
+or about any browser other than headless Chromium on Linux.
 
 ---
 
