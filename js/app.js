@@ -572,11 +572,15 @@
          shelf), never a chapter, never daily progress: a correction is not words the person wrote today.
        - A book is adopted only if its chapters are exactly the ones that were counted. If anything moved meanwhile, that book
          is simply counted again.
-       - Corrections are saved in small groups (new storage) or once at the end (the original storage writes the whole
-         library every time), through the same persist() as any other change. */
+       - It NEVER WRITES. The corrected counts live in memory and go to storage with the next save the person causes (any edit,
+         import or restore). A background write was tried and removed: the original storage replaces the whole library, so an
+         idle tab with an older copy would have overwritten another tab's edits; and in the new storage any write moves the
+         library's generation, so another tab's next real edit would be refused because of housekeeping it did not cause.
+         The price is that a library that is only read keeps its stale counts on disk and recounts at each start, in idle
+         time; the shelf and the first edit are right either way (recountOpenBook). */
 
-  var RECOUNT_FIRST_DELAY_MS = 1500, RECOUNT_RETRY_MS = 1500, RECOUNT_SLICE_MS = 8, RECOUNT_SAVE_EVERY = 100;
-  var recount = { timer: 0, idle: 0, started: false, queue: [], work: null, verified: new WeakSet(), corrected: 0, unsaved: 0, parsed: 0 };
+  var RECOUNT_FIRST_DELAY_MS = 1500, RECOUNT_RETRY_MS = 1500, RECOUNT_SLICE_MS = 8;
+  var recount = { timer: 0, idle: 0, started: false, queue: [], work: null, verified: new WeakSet(), corrected: 0, parsed: 0 };
 
   function recountBlocked() {
     return !!(pendingImport || importBusy || storageFailed || backend.name === 'blocked' ||
@@ -609,24 +613,14 @@
     });
   }
 
-  /* Saved quietly: a corrected count is derived data. If this save is refused (another tab changed the library, the storage
-     is full) the person did nothing wrong and nothing of theirs is at stake, so there is no alert and no "Not saved"; the
-     corrections stay in memory and go out with the next real save, which reports a real problem in the usual way. */
-  function recountSaveCorrections() {
-    if (!recount.unsaved) return;
-    recount.unsaved = 0;
-    writeChain = writeChain.then(function () { return backend.save(db); }).catch(function () { /* see above */ });
-  }
-
   /* Make the record's count equal a count that is known to be exact for the book as it is now. */
   function recountApply(book, total) {
     if (book.lastTotalWords !== total) {
       book.lastTotalWords = total;
-      recount.corrected++; recount.unsaved++;
+      recount.corrected++;
       var node = cardCounts[book.id];
       if (node) node.nodeValue = cardCountsText(book, total);
       if (book.id === currentBookId) updateCounters();
-      if (recount.unsaved >= (backend.name === 'v2' ? RECOUNT_SAVE_EVERY : Infinity)) recountSaveCorrections();
     }
     recount.verified.add(book);
   }
@@ -669,7 +663,6 @@
 
   function recountFinish() {
     recount.work = null;
-    recountSaveCorrections();
     bookGrid.setAttribute('data-recount', 'done');
   }
 

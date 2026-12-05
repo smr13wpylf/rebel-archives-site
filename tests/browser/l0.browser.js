@@ -49,12 +49,9 @@ const withoutCounts = l => { const c = JSON.parse(JSON.stringify(l)); c.books.fo
   H.ok(parsedAfter === 11, 'each of the 11 chapters was parsed exactly once, by the pass (' + parsedAfter + ')');
   await page.waitForFunction(() => true); await page.waitForTimeout(500);
   const puts = await t.takePuts();
-  H.ok(puts.length === 1, 'the corrections were saved in one write (original storage writes the whole library once): ' + puts.length);
-  const s1 = await stored();
-  H.ok(JSON.stringify(s1) === JSON.stringify(exact), 'stored counts equal the recount: ' + JSON.stringify(s1));
+  H.ok(puts.length === 0, 'the pass wrote nothing to storage (a background write could overwrite another tab\'s edit): ' + puts.length);
   const storedBooks = await t.readBooks();
-  H.ok(withoutCounts({ version: 1, settings: { theme: null }, books: storedBooks }) === withoutCounts(seedLib), 'nothing but lastTotalWords changed: chapters, titles, updatedAt, order, every other field identical');
-  H.ok(storedBooks.every((b, i) => b.updatedAt === seedLib.books[i].updatedAt), 'no book\'s updatedAt moved (it orders the shelf)');
+  H.ok(JSON.stringify({ version: 1, settings: { theme: null }, books: storedBooks }) === JSON.stringify(seedLib), 'storage is exactly what was seeded: counts, updatedAt, order, every other field');
 
   H.section('Backup all after the pass equals the seed, apart from the corrected counts');
   await page.reload(); await page.waitForSelector('.book-card'); await done();
@@ -87,8 +84,6 @@ const withoutCounts = l => { const c = JSON.parse(JSON.stringify(l)); c.books.fo
   await page.waitForFunction(() => document.querySelectorAll('#chapter-list > *').length === 1);
   await page.click('#btn-back'); await page.waitForSelector('.book-card'); await done();
   H.ok((await cardText('Accurate count')) === '1 chapter · 2 words', 'one chapter left, 2 words: ' + await cardText('Accurate count'));
-  await page.waitForTimeout(500);
-  H.ok((await stored())['Accurate count'] === 2, 'and the stored count agrees: ' + (await stored())['Accurate count']);
 
   /* ------------------------------------------------------------ */
   H.section('editing: the first edit of a stale book credits only the words typed');
@@ -124,7 +119,7 @@ const withoutCounts = l => { const c = JSON.parse(JSON.stringify(l)); c.books.fo
   H.ok(await page.locator('#compare-modal').evaluate(e => e.hidden), 'and hides it');
 
   const errs = e => e.filter(x => !/manifest|ERR_FAILED/.test(x));       // file:// cannot load the manifest; the same in every suite run this way
-  H.section('a second tab: a refused background save is silent, a refused edit is not');
+  H.section('two tabs on the new storage: both passes finish without writing, and a real edit afterwards saves');
   const tt = await H.start(), A = tt.page;
   await A.goto(tt.V2_URL); await A.waitForSelector('.book-card'); await tt.seedV2(noCountField(lib()));
   await A.reload(); await A.waitForSelector('.book-card');
@@ -133,12 +128,12 @@ const withoutCounts = l => { const c = JSON.parse(JSON.stringify(l)); c.books.fo
   const settled = pg => pg.waitForFunction(() => document.querySelector('#book-grid').getAttribute('data-recount') === 'done', null, { timeout: 60000 });
   await settled(A); await settled(B); await B.waitForTimeout(1500);
   const sv = (await tt.readV2()).json; const cnt = JSON.parse(sv).books.map(b => b.lastTotalWords).join();
-  H.ok(cnt === '5,12,12,0,8', 'one of the two tabs saved the corrections (the stored counts are exact): ' + cnt);
-  H.ok(bDialogs.length === 0 && !/not saved/i.test(await B.locator('#save-status').innerText().catch(() => '')), 'the other tab was refused quietly: no alert, no "Not saved" (it did nothing wrong)');
+  H.ok(cnt === '5,99,0,0,' && (await tt.readV2()).control.gen === 1, 'neither tab wrote anything: stored counts are as seeded (' + cnt + ') and the library\'s generation did not move');
+  H.ok(bDialogs.length === 0 && !/not saved/i.test(await B.locator('#save-status').innerText().catch(() => '')), 'no alert, no "Not saved" in either tab');
   await B.locator('.book-card', { hasText: 'Accurate count' }).click(); await B.waitForSelector('#editor'); await B.locator('#chapter-list > *').first().click();
   await B.locator('#editor p').first().click(); await B.keyboard.press('End'); await B.keyboard.type(' mine'); await B.waitForTimeout(1500);
   const bPage = JSON.parse((await tt.readV2()).json);
-  H.ok(bDialogs.some(m => /changed in another tab/.test(m)) && !bPage.books[0].chapters[0].content.includes('mine'), 'B\'s own edit is refused and reported in the usual way, and not saved');
+  H.ok(bDialogs.length === 0 && bPage.books[0].chapters[0].content.includes('mine'), 'B\'s own edit, made after both passes, saves normally: nothing the passes did gets in its way');
   await tt.close();
 
   H.ok(errs(t.errors).length === 0, 'no console errors' + (errs(t.errors).length ? ': ' + errs(t.errors).slice(0, 2).join(' | ') : ''));
