@@ -6,6 +6,114 @@ writes the next line of code.
 
 ---
 
+## D-024 · Large-library backup: no whole-library string, backups are sets of ordinary files with per-book integrity — 2026-12-05
+
+**Status: decided before implementation. An addendum at the end records what was measured and built.**
+
+**Why.** Real-device failure, confirmed with a console trace. After an automatic import on Windows (Brave,
+`?storage=v2`, commit `6805518`) the library held 241 files' worth of new books (165 saved, 23 batches) and
+**Backup all** threw `RangeError: Invalid string length` at `JSON.stringify` in `backupText()`. The library had
+grown past what a single JavaScript string can hold. This is not a bug in one function: it is a property of the
+whole design, which assumes a library is one string at every point it is saved, checked or read.
+
+**What the limit is (measured here, Node 22 / V8).** A string may hold at most 2^29 − 24 = **536,870,888
+characters**; one more throws exactly this error. A library of base64 images reaches that at about 512 MiB of
+text. It applies to `JSON.stringify`, `JSON.parse`'s input, `TextDecoder.decode`, `FileReader.readAsText`,
+`Blob.text()` and string concatenation. Arrays and objects have no such limit; neither does a Blob or a file.
+So the cure is never "a bigger string": it is **never building one**.
+
+**Where the app builds or consumes a whole-library string today** (all found by reading the code):
+
+| Site | What it does | Fails at ~512 MiB? |
+| --- | --- | --- |
+| `backupText()` / **Backup all** | `JSON.stringify(db, null, 2)` | **yes (the confirmed failure)** |
+| `buildRecoveryFile()` (every recovery gate: import, merge, restore, automatic import, rollback) | same text, then `JSON.parse(text)` to "prove" it, which also holds the library twice | yes, and the check is expensive |
+| "Download original storage" (quarantine) | `JSON.stringify(q.library, null, 2)` | yes |
+| Import / restore / merge reading a backup | `readAsArrayBuffer` → `TextDecoder.decode` → `JSON.parse` | yes, and reported as "damaged" |
+| Compare reading a backup | `readAsText` → `JSON.parse` | yes |
+| `IDB_VALUE_LIMIT` warning (original storage only) | one IndexedDB value | separate issue (D-014), unchanged |
+| Manifest CSV/JSON download (D-022) | small (a few hundred rows) | **no: a different, still unexplained failure (see below)** |
+| localStorage fallback | `JSON.stringify(library)` | only where IndexedDB is unavailable; unchanged |
+
+**Measured in the container before deciding (headless Chromium 1243, Linux, 16 GB RAM).** A `Blob` built from
+in-memory strings read back correctly at 256 and 384 MiB and was **unreadable (`NotReadableError`) at 512 MiB,
+1 GiB and 1.5 GiB**, in an ordinary context and in a persistent-profile context. Whether Brave on Windows has the
+same blob-storage quota is **unknown**: that failure was not reproduced on the device, and the container is not
+the device. The design must therefore not depend on one giant Blob, and must say so rather than assume it.
+
+**Options considered.**
+
+| Option | For | Against | Verdict |
+| --- | --- | --- | --- |
+| A. One streamed file (same JSON, assembled as Blob parts) | Same format; one file | Needs a Blob over 512 MiB, which failed in the container and is unproven on the device and on Safari; a >512 MiB file can be read only by a streaming reader (not by old builds or `JSON.parse`) | **Kept only as the case "everything fits in one part"** |
+| B. File System Access API (`showSaveFilePicker`) streaming to disk | No Blob at all | Not in Safari or Firefox; disabled by default in Brave | Possible later enhancement; not relied on |
+| C. Service-worker streamed download | No Blob | Fragile, needs a worker round-trip, hard to test, platform-dependent | Rejected |
+| D. **A set of ordinary backup files, each ≤ a chosen size, each a complete v1 backup of some of the books** | Every file is small enough for a Blob, for `JSON.parse`, for the *deployed* app and for any JSON tool; each is independently restorable, mergeable, comparable and checkable; a missing or damaged part loses only its own books | More than one file to keep; browsers may ask once to allow several downloads | **Chosen** |
+| E. A zip container with one JSON per book | One file, per-entry checksums | Needs a zip writer with zip64, still one huge Blob to download, new format | Rejected: it moves the Blob problem, it does not remove it |
+| F. A new binary or line-delimited format | Streams naturally | Breaks compatibility with every existing backup and every tool; needs a converter | Rejected |
+
+**Decision.**
+
+1. **The backup format stays JSON v1.** A backup is one or more files; each file is
+   `{ "version": 1, "settings": …, "books": [ … ], "integrity": { … } }`, laid out exactly as
+   `JSON.stringify(db, null, 2)` lays out a library (verified byte for byte on small libraries), with one new
+   **trailing** member, `integrity`. Every reader that existed before (`booksFromJSON`, merge, compare, restore)
+   uses only `books` and `settings`, so **existing backups still restore unchanged and new files still open in
+   older builds** as long as the part is small enough for them.
+2. **Backup all writes a set of parts.** Books are grouped in library order until a part would exceed the chosen
+   size (default **128 MiB**, selectable 64 / 128 / 256 / 384 MiB). A library that fits is one file, exactly as
+   today. Parts are named `rebel-archives-backup-DATE-part-2-of-5.json`. A single book is never split across
+   parts: if one book alone is larger than the size it gets a part of its own, and the dialog says so.
+3. **The writer never builds a library, a book or a chapter string larger than the data itself.** A streaming
+   serializer walks the object tree and emits small pieces; a chapter's text is passed through untouched as its
+   own piece. Pieces become Blob parts in bounded groups (about 32 MiB), so peak extra memory is one group plus
+   one part's Blob, never a copy of the library.
+4. **Integrity is per book, in the trailer.** `integrity` lists, for each book in the file, `id`, `bytes` and
+   `sha256` of that book's exact serialized bytes, plus totals and, for a part of a set, `set: { id, part, parts,
+   books, chapters }`. A file without it (every backup made before this change) is read as before and reported as
+   "structure checked, no checksums".
+5. **Reading never decodes a whole file.** A scanner walks the file in 8 MiB slices (`File.slice`, so memory is
+   bounded and a file may be any size), tracking only string and nesting state, and records the byte span of every
+   member of `books`. Each book is then read alone: its bytes are hashed and checked against the trailer, decoded,
+   parsed and handed on. Damage is found with a byte offset and the book it falls in, not as "damaged JSON".
+6. **A written backup is verified by reading it back, one book at a time**, and comparing every book to the
+   library in memory: ids, every field, every chapter's text exactly. This replaces the old check (parse the
+   whole text, compare two counts), which was both too weak (a flipped character in an image passed) and, at this
+   size, impossible. The recovery gate's "I have checked the file is saved" checkbox stays; for a set it lists
+   every file.
+7. **Restore, merge, compare and import read a file or a set through the same scanner.** Choosing all the parts
+   of a set at once restores or merges the whole library; the dialog names any part that is missing, repeated or
+   from a different set, and any book whose checksum does not match, **before** anything is written. The existing
+   preview, recovery file, stamp check and single atomic write are unchanged.
+8. **Rollback and every recovery gate use the same writer and verifier.** There is one implementation of
+   "make a backup" in the codebase, as there was one serializer before.
+9. **Progress, errors and completion.** Building, verifying and saving each show a labelled progress bar, part
+   by part, with Cancel; a failure names the part and the cause and leaves the library untouched; completion says
+   how many files, how many books and chapters, how many bytes, and that every book was checked after writing.
+10. **Nothing about storage changes.** The library is only read. No field is added to a book or the library, no
+    database is touched, nothing is migrated, deleted or reset. `sanitizeBook` is unchanged (the trailer is not
+    library data). S2 and S4 remain gated.
+
+**Restore architecture, and its honest limit.** What this change removes is the *string* limit everywhere: a file
+or set of any size can be read, checked and parsed book by book. What it does **not** remove is that a restore
+or merge holds the backup's books in memory next to the library's, and that `commitBooks` writes the result in one
+atomic transaction. For a ~1 GB library that is roughly 2–3× the data in the JavaScript heap, which a desktop
+Chromium-based browser tolerates and an iPad will not; the app says so before reading rather than failing midway
+(`RebelBatch`-style budget, as for import). A **staged restore** (write the new books' records in bounded batches
+under the old library, then one small atomic switch of the library record) would make restore bounded-memory on
+the new storage. It is designed here and **deliberately not built in this change**: it alters the highest-risk
+write path of an experimental storage that holds the only copy of the owner's work, and the immediate need is a
+library that can be backed up, verified and restored today. It becomes the next step if the measured restore
+below runs out of memory.
+
+**Manifest CSV and JSON download failures.** Reported, cause **not established**. They carry a few hundred
+rows, so size is not the explanation, and the string limit does not apply. They are investigated separately in
+the addendum: reproduce, then make the failure visible (a named error and a recovery path) instead of guessing.
+
+**What is not claimed.** Brave/Windows Blob limits, real download behaviour for several files, memory on an iPad
+and the speed of hashing on a device are **unverified until the device confirms them**. Everything measured in
+this change is headless Chromium or Node on Linux.
+
 ## D-023 · Automatic import: one recovery file per session, a write-ahead journal, and rollback by id — 2026-12-05
 
 **Why.** Manual batch review (D-022) works, but a long selection costs a recovery download, a

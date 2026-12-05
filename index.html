@@ -32,7 +32,7 @@
                placeholder="Search books…" aria-label="Search books by title or author">
         <button id="btn-compare" class="btn btn-ghost" title="Compare this library with a backup file, without changing anything">Compare</button>
         <button id="btn-import" class="btn btn-ghost" title="Import a backup, or one or several Markdown / text / HTML files as new books">Import</button>
-        <button id="btn-backup" class="btn btn-ghost" title="Download all books as a JSON backup">Backup all</button>
+        <button id="btn-backup" class="btn btn-ghost" title="Download all books as a backup (one file, or a set of files for a large library)">Backup all</button>
         <button id="btn-theme-lib" class="btn btn-icon" title="Toggle light/dark theme">◐</button>
       </div>
     </div>
@@ -46,7 +46,8 @@
   </main>
   <!-- No accept filter: iOS greys out .json files when one is set. -->
   <input type="file" id="import-file" hidden multiple>
-  <input type="file" id="compare-file" hidden>
+  <input type="file" id="compare-file" hidden multiple>
+  <input type="file" id="backup-check-file" hidden multiple accept=".json,application/json">
   <input type="file" id="resume-file" hidden multiple>
 </div>
 
@@ -205,6 +206,20 @@
   </div>
 </div>
 
+<!-- ========== BACKUP ALL ========== -->
+<div id="backup-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="backup-title">
+    <h2 class="modal-title" id="backup-title">Backup all</h2>
+    <div id="backup-body" class="import-body"></div>
+    <div class="modal-actions">
+      <span class="modal-spacer"></span>
+      <button id="backup-check" class="btn" type="button">Check a backup…</button>
+      <button id="backup-close" class="btn" type="button">Close</button>
+      <button id="backup-go" class="btn btn-primary" type="button">Start backup</button>
+    </div>
+  </div>
+</div>
+
 <!-- ========== AUTOMATIC IMPORT ========== -->
 <div id="auto-modal" class="modal" hidden>
   <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="auto-title">
@@ -259,6 +274,7 @@
 <script src="js/merge.js"></script>
 <script src="js/docx.js"></script>
 <script src="js/batch.js"></script>
+<script src="js/backup.js"></script>
 <script src="js/journal.js"></script>
 <script src="js/store.js"></script>
 <script src="js/storage-v2.js"></script>

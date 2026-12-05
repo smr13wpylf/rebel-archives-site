@@ -25,7 +25,7 @@ const { left, right } = require('../fixtures/synthetic-libraries.js');
   await t.choose('right.json', JSON.stringify(right));
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=Download recovery file')]);
   H.ok(/^rebel-archives-recovery-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()), 'recovery file name: ' + dl.suggestedFilename());
-  H.ok(JSON.stringify(JSON.parse(fs.readFileSync(await dl.path(), 'utf8'))) === JSON.stringify(JSON.parse(before)), 'recovery file equals the stored library');
+  H.ok(JSON.stringify(t.libraryOf(fs.readFileSync(await dl.path(), 'utf8'))) === JSON.stringify(JSON.parse(before)), 'recovery file equals the stored library');
   H.ok(await page.locator('#import-apply').isDisabled(), 'a download that was only requested does not enable Import');
   H.ok(/do not tell this app whether a download finished/.test(await page.locator('#import-body').innerText()), 'UI says the browser cannot confirm the download');
   await page.check('.import-confirm input');
@@ -74,11 +74,11 @@ const { left, right } = require('../fixtures/synthetic-libraries.js');
 
   H.section('recovery file cannot be produced');
   await t.choose('right.json', JSON.stringify(right));
-  await page.evaluate(() => { window.__s = JSON.stringify; JSON.stringify = function (v, r, i) { if (i === 2) throw new Error('out of memory'); return window.__s.apply(this, arguments); }; });
+  await page.evaluate(() => { window.__w = RebelBackup.writePart; RebelBackup.writePart = function () { return Promise.reject(new Error('out of memory')); }; });
   await page.click('text=Download recovery file');
   H.ok(/recovery file could not be created/.test(await page.locator('#import-status').innerText()), 'blocked, with an explanation');
   H.ok(await page.locator('#import-apply').isDisabled() && await page.locator('.import-confirm').count() === 0, 'Import stays blocked');
-  await page.evaluate(() => { JSON.stringify = window.__s; });
+  await page.evaluate(() => { RebelBackup.writePart = window.__w; });
   await page.click('#import-cancel');
   H.ok(await t.readDB() === preFail, 'storage unchanged');
 

@@ -2066,16 +2066,26 @@
     return out;
   }
 
-  function download(filename, mime, content) {
-    var blob = new Blob([content], { type: mime });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  /* Hand a string or a Blob to the browser as a download. A failure is reported, never swallowed: the person must
+     know that nothing was saved. Returns true when the download was started. */
+  function download(filename, mime, content, onError) {
+    try {
+      var blob = new Blob([content], { type: mime });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      // A large file needs its address for as long as the browser takes to start reading it.
+      setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+      return true;
+    } catch (e) {
+      var msg = 'The download of ' + filename + ' could not be started (' + ((e && e.name) ? e.name + ': ' : '') + ((e && e.message) || 'unknown error') + '). Nothing was saved.';
+      if (onError) onError(msg); else alert(msg);
+      return false;
+    }
   }
 
   function safeFilename(s) {
@@ -2105,13 +2115,395 @@
 
   /* ---------------- Backup / import ---------------- */
 
-  // One serializer for "Backup all" and the import recovery file, so the two
-  // can never drift into different formats.
-  function backupText() { return JSON.stringify(db, null, 2); }
+  /* D-024. A backup is never one string. It is written as one file, or as a set of ordinary v1 backup files ("parts")
+     when the library is larger than the chosen part size. Every part is read back and compared with the library
+     before it is handed to the browser. One implementation serves "Backup all", every recovery file, and the
+     original-storage download, so they can never drift apart. */
+  var PART_CHOICES = [64, 128, 256, 384];            // MiB
+  function preferredPartMiB() {
+    var v = 0;
+    try { v = Number(localStorage.getItem('rebel-backup-part-mib')); } catch (e) { /* a per-viewer convenience only */ }
+    return PART_CHOICES.indexOf(v) >= 0 ? v : 128;
+  }
+  function rememberPartMiB(v) { try { localStorage.setItem('rebel-backup-part-mib', String(v)); } catch (e) { /* ignore */ } }
 
-  $('#btn-backup').addEventListener('click', function () {
-    download('rebel-archives-backup-' + todayKey() + '.json', 'application/json', backupText());
+  function backupErrorText(err) {
+    if (err && err.name === 'BackupError') return err.message;
+    return ((err && err.name) ? err.name + ': ' : '') + ((err && err.message) || 'unknown error');
+  }
+
+  function backupPhaseText(p) {
+    if (!p) return '';
+    var where = p.parts > 1 ? 'Part ' + p.part + ' of ' + p.parts + ': ' : '';
+    if (p.phase === 'verifying' || p.phase === 'scanning') return where + 'checking it by reading it back…';
+    if (p.phase === 'saving') return where + 'handing it to your browser…';
+    return where + 'writing…';
+  }
+
+  /* Make a backup of a library (default: the open one) and give each part to the browser as a download.
+       o.library, o.prefix, o.partBytes, o.cancelled(), o.onProgress({part, parts, phase, fraction}), o.onFile(file)
+       o.setId + o.only  rebuild only the listed parts (0-based) of an earlier set, so a "save again" never mixes sets
+       o.deliver === false  build and check but do not download
+     Resolves { files, parts, books, chapters, bytes, setId, plan } or rejects (code 'cancelled' when stopped). */
+  function runBackup(o) {
+    var lib = o.library || db;
+    if (lib === db) flushSave();
+    var books = lib.books.slice();
+    var partBytes = o.partBytes || preferredPartMiB() * 1048576;
+    var plan = o.plan || RebelBackup.planParts(books, partBytes), n = plan.length;
+    var totalChapters = RebelBackup.countChapters(books);
+    var setId = o.setId || (n > 1 ? RebelBackup.randomId() : '');
+    var meta = {};
+    Object.keys(lib).forEach(function (k) { meta[k] = k === 'books' ? [] : lib[k]; });
+    if (!Object.prototype.hasOwnProperty.call(meta, 'books')) meta.books = [];
+    var prefix = o.prefix || 'rebel-archives-backup', day = todayKey();
+    var which = o.only || plan.map(function (_, i) { return i; });
+    var files = [], total = 0, chain = Promise.resolve();
+    function report(i, phase, frac) {
+      if (o.onProgress) o.onProgress({ part: i + 1, parts: n, phase: phase, fraction: (which.indexOf(i) + frac) / which.length });
+    }
+    which.forEach(function (i) {
+      chain = chain.then(function () {
+        if (o.cancelled && o.cancelled()) throw RebelBackup.BackupError('Stopped.', 'cancelled');
+        var sub = books.slice(plan[i].from, plan[i].to);
+        report(i, 'writing', 0);
+        return RebelBackup.writePart({
+          meta: meta, books: sub, cancelled: o.cancelled,
+          set: n > 1 ? { id: setId, part: i + 1, parts: n, books: books.length, chapters: totalChapters } : null,
+          onProgress: function (p) { report(i, 'writing', 0.5 * p.done / Math.max(1, p.total)); }
+        }).then(function (w) {
+          return RebelBackup.verifyWritten(w.blob, sub, w, {
+            cancelled: o.cancelled,
+            onProgress: function (p) { report(i, 'verifying', 0.5 + 0.5 * p.done / Math.max(1, p.total)); }
+          }).then(function (v) {
+            if (!v.ok) throw RebelBackup.BackupError((n > 1 ? 'Part ' + (i + 1) + ' of ' + n : 'The backup') + ' did not read back the same as the library (' + v.problems[0] + ')', 'verify');
+            var name = n === 1 ? prefix + '-' + day + '.json' : prefix + '-' + day + '-part-' + (i + 1) + '-of-' + n + '.json';
+            var f = { name: name, bytes: w.bytes, books: w.books, chapters: w.chapters, part: i + 1, parts: n };
+            files.push(f); total += w.bytes;
+            if (o.deliver !== false) {
+              report(i, 'saving', 1);
+              if (!download(name, 'application/json', w.blob, function (msg) { throw RebelBackup.BackupError(msg, 'download'); })) return null;
+            }
+            if (o.onFile) o.onFile(f);
+            // Several downloads in a row: let the browser register this one before the next is prepared.
+            return new Promise(function (r) { setTimeout(r, which.length > 1 ? 300 : 0); });
+          });
+        });
+      });
+    });
+    return chain.then(function () { return { files: files, parts: n, books: books.length, chapters: totalChapters, bytes: total, setId: setId, plan: plan }; });
+  }
+
+  /* ---- the Backup all dialog ---- */
+
+  var backupModal = $('#backup-modal'), backupBody = $('#backup-body'), backupGo = $('#backup-go'), backupClose = $('#backup-close'), backupCheck = $('#backup-check');
+  var backupView = null;
+
+  function backupSummaryLine(books, bytes) { return plural(books.length, 'book') + ', about ' + sizeLabel(bytes) + ' of text and pictures'; }
+
+  function openBackupDialog(opts) {
+    opts = opts || {};
+    var lib = opts.library || db;
+    if (lib === db) flushSave();
+    var v = backupView = { lib: lib, prefix: opts.prefix, title: opts.title || 'Backup all', running: false, cancelled: false, files: [], result: null, mib: preferredPartMiB(), error: '' };
+    $('#backup-title').textContent = v.title;
+    backupModal.hidden = false;
+    var parts = RebelBackup.planParts(lib.books, v.mib * 1048576).length;
+    if (parts === 1) startBackup(v); else renderBackupReady(v);
+  }
+
+  function renderBackupReady(v) {
+    backupBody.innerHTML = '';
+    var est = estimateLibraryBytes(v.lib.books);
+    backupBody.appendChild(el('p', 'compare-note', backupSummaryLine(v.lib.books, est) + '.'));
+    var plan = RebelBackup.planParts(v.lib.books, v.mib * 1048576);
+    var info = el('p', 'compare-sub');
+    info.id = 'backup-plan';
+    info.textContent = 'A library this size is saved as a set of ' + plan.length + ' files (part 1 of ' + plan.length + ', and so on), each a complete backup of some of the books. Keep them together. To bring everything back, choose all of them at once in Import.';
+    backupBody.appendChild(info);
+    var row = el('div', 'import-section');
+    var label = el('label', 'import-choice');
+    label.appendChild(document.createTextNode('Largest file: '));
+    var sel = document.createElement('select');
+    sel.id = 'backup-part-size';
+    PART_CHOICES.forEach(function (mib) {
+      var o = document.createElement('option');
+      o.value = String(mib); o.textContent = mib + ' MB' + (mib === 128 ? ' (recommended)' : '');
+      o.selected = mib === v.mib;
+      sel.appendChild(o);
+    });
+    sel.addEventListener('change', function () {
+      v.mib = Number(sel.value); rememberPartMiB(v.mib);
+      var n = RebelBackup.planParts(v.lib.books, v.mib * 1048576).length;
+      info.textContent = n === 1 ? 'At this size the whole library fits in one file.' : 'A library this size is saved as a set of ' + n + ' files (part 1 of ' + n + ', and so on), each a complete backup of some of the books. Keep them together. To bring everything back, choose all of them at once in Import.';
+    });
+    label.appendChild(sel);
+    row.appendChild(label);
+    row.appendChild(el('p', 'compare-sub', 'Smaller files open on smaller devices and in older versions of this app. Larger files mean fewer to keep track of. A single book is never split.'));
+    backupBody.appendChild(row);
+    backupBody.appendChild(el('p', 'compare-sub', 'Each file is read back and compared with your library before it is handed to your browser. If the browser asks whether to allow several downloads, choose Allow.'));
+    backupGo.hidden = false; backupGo.disabled = false; backupGo.textContent = 'Start backup';
+    backupClose.textContent = 'Close'; backupClose.disabled = false;
+    backupCheck.hidden = false;
+  }
+
+  function paintBackupProgress(v, p) {
+    var fill = $('#backup-fill'), st = $('#backup-state');
+    if (!fill || !st) return;
+    fill.style.width = Math.round(((p && p.fraction) || 0) * 100) + '%';
+    var bar = $('#backup-bar'); if (bar) bar.setAttribute('aria-valuenow', String(Math.round(((p && p.fraction) || 0) * 100)));
+    st.textContent = v.cancelled ? 'Stopping…' : backupPhaseText(p);
+  }
+
+  function renderBackupRunning(v) {
+    backupBody.innerHTML = '';
+    backupBody.appendChild(el('p', 'compare-note', backupSummaryLine(v.lib.books, estimateLibraryBytes(v.lib.books)) + '.'));
+    var bar = el('div', 'goal-bar'); bar.id = 'backup-bar';
+    bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-label', 'Backup progress');
+    var fill = el('div', 'goal-fill'); fill.id = 'backup-fill'; bar.appendChild(fill);
+    backupBody.appendChild(bar);
+    var st = el('p', 'auto-state'); st.id = 'backup-state'; st.setAttribute('role', 'status'); st.setAttribute('aria-live', 'polite');
+    backupBody.appendChild(st);
+    var list = el('ul', 'auto-list'); list.id = 'backup-files'; backupBody.appendChild(list);
+    backupBody.appendChild(el('p', 'compare-sub', 'Everything stays on this device. Your library is only read, never changed.'));
+    backupGo.hidden = true; backupCheck.hidden = true;
+    backupClose.textContent = 'Cancel'; backupClose.disabled = false;
+  }
+
+  function paintBackupFiles(v) {
+    var list = $('#backup-files'); if (!list) return;
+    list.innerHTML = '';
+    v.files.forEach(function (f) { list.appendChild(el('li', null, f.name + ' — ' + plural(f.books, 'book') + ', ' + sizeLabel(f.bytes) + ' (checked)')); });
+  }
+
+  function startBackup(v) {
+    if (v.running) return;
+    v.running = true; v.cancelled = false; v.files = []; v.error = '';
+    renderBackupRunning(v);
+    paintBackupProgress(v, { phase: 'writing', fraction: 0, part: 1, parts: 1 });
+    runBackup({
+      library: v.lib, prefix: v.prefix, partBytes: v.mib * 1048576, cancelled: function () { return v.cancelled; },
+      onProgress: function (p) { paintBackupProgress(v, p); },
+      onFile: function (f) { v.files.push(f); paintBackupFiles(v); }
+    }).then(function (res) {
+      v.running = false; v.result = res; v.files = res.files;
+      renderBackupDone(v);
+    }, function (err) {
+      v.running = false;
+      v.error = err && err.code === 'cancelled' ? 'The backup was cancelled. Your library was not changed.' + (v.files.length ? ' ' + plural(v.files.length, 'file') + ' had already been handed to your browser; they are complete, but the set is not.' : '')
+        : 'The backup could not be completed: ' + backupErrorText(err) + ' Your library was not changed.' + (v.files.length ? ' ' + plural(v.files.length, 'file') + ' had already been handed to your browser; the set is incomplete, do not rely on it.' : '');
+      renderBackupFailed(v);
+    });
+  }
+
+  function renderBackupDone(v) {
+    var r = v.result;
+    backupBody.innerHTML = '';
+    $('#backup-title').textContent = v.title + ' · done';
+    var h = el('p', 'compare-note', (r.parts === 1 ? 'Backup made: 1 file' : 'Backup made: ' + r.parts + ' files') + ' · ' + plural(r.books, 'book') + ' · ' + plural(r.chapters, 'chapter') + ' · ' + sizeLabel(r.bytes) + '.');
+    h.id = 'backup-done'; backupBody.appendChild(h);
+    backupBody.appendChild(el('p', 'compare-sub', 'Every book was read back from the finished file and compared with your library, and each has a checksum inside the file, so a damaged copy can be recognised later.'));
+    var list = el('ul', 'auto-list'); list.id = 'backup-files';
+    r.files.forEach(function (f, i) {
+      var li = el('li', null, f.name + ' — ' + plural(f.books, 'book') + ', ' + sizeLabel(f.bytes) + ' ');
+      var again = el('button', 'link-btn', 'Save again');
+      again.type = 'button';
+      again.addEventListener('click', function () { saveBackupPartAgain(v, i, again); });
+      li.appendChild(again);
+      list.appendChild(li);
+    });
+    backupBody.appendChild(list);
+    backupBody.appendChild(el('p', 'compare-sub', 'Browsers do not tell this app whether a download finished or where it went: look for ' + (r.parts === 1 ? 'the file' : 'all ' + r.parts + ' files') + ' in your downloads before relying on ' + (r.parts === 1 ? 'it' : 'them') + (r.parts > 1 ? '. If only some arrived, use “Save again” beside the missing ones. Keep the whole set together.' : '.')));
+    backupGo.hidden = true; backupCheck.hidden = false;
+    backupClose.textContent = 'Close'; backupClose.disabled = false;
+  }
+
+  function saveBackupPartAgain(v, i, btn) {
+    btn.disabled = true; btn.textContent = 'Saving…';
+    runBackup({ library: v.lib, prefix: v.prefix, plan: v.result.plan, setId: v.result.setId, only: [i], cancelled: function () { return false; } }).then(function () {
+      btn.textContent = 'Saved again'; setTimeout(function () { btn.disabled = false; btn.textContent = 'Save again'; }, 1500);
+    }, function (err) { btn.disabled = false; btn.textContent = 'Save again'; alert('That file could not be made again (' + backupErrorText(err) + ').'); });
+  }
+
+  function renderBackupFailed(v) {
+    backupBody.innerHTML = '';
+    var p = el('p', 'compare-warning', v.error); p.id = 'backup-error'; p.setAttribute('role', 'alert');
+    backupBody.appendChild(p);
+    backupGo.hidden = false; backupGo.disabled = false; backupGo.textContent = 'Try again';
+    backupCheck.hidden = false;
+    backupClose.textContent = 'Close'; backupClose.disabled = false;
+  }
+
+  function closeBackupDialog() {
+    var v = backupView;
+    if (v && v.running) { v.cancelled = true; backupClose.disabled = true; var st = $('#backup-state'); if (st) st.textContent = 'Stopping…'; return; }
+    backupModal.hidden = true; backupBody.innerHTML = ''; backupView = null;
+    $('#backup-title').textContent = 'Backup all';
+  }
+
+  $('#btn-backup').addEventListener('click', function () { openBackupDialog(); });
+  backupGo.addEventListener('click', function () { var v = backupView; if (v && !v.running) { var parts = RebelBackup.planParts(v.lib.books, v.mib * 1048576).length; startBackup(v); } });
+  backupClose.addEventListener('click', closeBackupDialog);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !backupModal.hidden) closeBackupDialog(); });
+
+  /* ---- checking backup files without opening them ---- */
+
+  backupCheck.addEventListener('click', function () { $('#backup-check-file').click(); });
+  $('#backup-check-file').addEventListener('change', function () {
+    var files = Array.prototype.slice.call(this.files || []).sort(naturalByName);
+    this.value = '';
+    if (!files.length || !backupView || backupView.running) return;
+    var v = backupView;
+    v.running = true;
+    backupBody.innerHTML = '';
+    $('#backup-title').textContent = 'Check backup files';
+    var bar = el('div', 'goal-bar'); bar.id = 'backup-bar'; var fill = el('div', 'goal-fill'); fill.id = 'backup-fill'; bar.appendChild(fill); backupBody.appendChild(bar);
+    var st = el('p', 'auto-state'); st.id = 'backup-state'; st.setAttribute('role', 'status'); backupBody.appendChild(st);
+    backupGo.hidden = true; backupCheck.hidden = true; backupClose.textContent = 'Cancel';
+    var results = [], stop = false;
+    v.cancelled = false;
+    var chain = Promise.resolve();
+    files.forEach(function (file, k) {
+      chain = chain.then(function () {
+        if (v.cancelled) throw RebelBackup.BackupError('Stopped.', 'cancelled');
+        return RebelBackup.check(RebelBackup.sourceFromBlob(file), {
+          cancelled: function () { return v.cancelled; },
+          onProgress: function (p) { fill.style.width = Math.round(((k + (p.phase === 'scanning' ? 0.3 * p.done / p.total : 0.3 + 0.7 * p.done / p.total)) / files.length) * 100) + '%'; st.textContent = 'File ' + (k + 1) + ' of ' + files.length + ': ' + file.name + (p.phase === 'reading' ? ' · checking books…' : ' · scanning…'); }
+        }).then(function (c) { results.push({ name: file.name, check: c }); }, function (err) { if (err.code === 'cancelled') throw err; results.push({ name: file.name, error: err }); });
+      });
+    });
+    chain.then(function () { v.running = false; renderBackupChecked(v, results); }, function () {
+      v.running = false; backupBody.innerHTML = ''; backupBody.appendChild(el('p', 'compare-note', 'Checking was cancelled.')); backupCheck.hidden = false; backupClose.textContent = 'Close';
+    });
   });
+
+  function renderBackupChecked(v, results) {
+    backupBody.innerHTML = '';
+    backupClose.textContent = 'Close'; backupClose.disabled = false; backupCheck.hidden = false;
+    var good = true;
+    var list = el('ul', 'auto-list'); list.id = 'backup-check-results';
+    results.forEach(function (r) {
+      var line;
+      if (r.error) { good = false; line = r.name + ' — could not be read: ' + r.error.message; }
+      else {
+        var c = r.check;
+        line = r.name + ' — ' + (c.set ? 'part ' + c.set.part + ' of ' + c.set.parts + ', ' : '') + plural(c.books, 'book') + ', ' + plural(c.chapters, 'chapter') + ', ' + sizeLabel(c.bytes) + '. ' +
+          (c.hasIntegrity ? (c.problems.length ? 'CHECKSUM PROBLEM: ' + c.problems.slice(0, 3).join(' ') : 'Every book matches its checksum.') : 'Made by an earlier version: the structure is sound but there are no checksums.');
+        if (c.problems.length) good = false;
+      }
+      list.appendChild(el('li', null, line));
+    });
+    var set = RebelBackup.assembleSet(results.filter(function (r) { return !r.error; }));
+    var head = el('p', good && set.ok ? 'compare-note' : 'compare-warning', good && set.ok ? 'These files are readable' + (set.set ? ', and together they are a complete backup: ' + set.set.parts + ' parts, ' + plural(set.set.books, 'book') + '.' : '.') : 'Problems were found. See below.');
+    head.id = 'backup-check-head';
+    backupBody.appendChild(head);
+    set.problems.forEach(function (p) { backupBody.appendChild(el('p', 'compare-warning', p)); });
+    backupBody.appendChild(list);
+    backupBody.appendChild(el('p', 'compare-sub', 'Nothing was opened into your library: each file was read one book at a time and discarded.'));
+  }
+
+  /* ---- reading backups: one file or a set, never as one string (D-024) ---- */
+
+  var OPEN_BACKUP_WARN = 1.5 * 1073741824;     // backup files + this library, held together; beyond this, say so first
+
+  function isBackupName(file) { return /\.json$/i.test(file.name) || file.type === 'application/json'; }
+
+  function openReadProgress(title) {
+    var st = { cancelled: false };
+    $('#progress-title').textContent = title;
+    $('#progress-fill').style.width = '0%';
+    $('#progress-file').textContent = '';
+    $('#progress-counts').textContent = '';
+    var c = $('#progress-cancel');
+    c.disabled = false;
+    c.onclick = function () { st.cancelled = true; c.disabled = true; $('#progress-file').textContent = 'Stopping…'; };
+    progressModal.hidden = false;
+    return st;
+  }
+  function closeReadProgress() { progressModal.hidden = true; }
+
+  /* Read and check each file, put a set together in part order, and resolve
+       { parsed, names, problems, hasIntegrity, verified, set, shape }
+     where `parsed` has the same shape the old whole-file JSON.parse gave (a library object, a bare array, or one book),
+     so everything downstream is unchanged. Rejects with a BackupError; err.fileName names the file at fault. */
+  function loadBackupFiles(files, ui) {
+    var items = [], total = files.reduce(function (n, f) { return n + f.size; }, 0), doneBytes = 0;
+    var chain = Promise.resolve();
+    files.forEach(function (file, k) {
+      chain = chain.then(function () {
+        if (ui && ui.cancelled) throw RebelBackup.BackupError('Stopped.', 'cancelled');
+        return RebelBackup.read(RebelBackup.sourceFromBlob(file), {
+          cancelled: function () { return ui && ui.cancelled; },
+          onProgress: function (p) {
+            if (!ui) return;
+            var frac = (doneBytes + file.size * (p.phase === 'scanning' ? 0.35 * p.done / p.total : 0.35 + 0.65 * p.done / p.total)) / Math.max(1, total);
+            $('#progress-fill').style.width = Math.round(frac * 100) + '%';
+            $('#progress-file').textContent = (files.length > 1 ? 'File ' + (k + 1) + ' of ' + files.length + ': ' : '') + file.name;
+            $('#progress-counts').textContent = p.phase === 'scanning' ? 'Scanning the file…' : 'Checking book ' + p.done + ' of ' + p.total + '…';
+          }
+        }).then(function (r) {
+          doneBytes += file.size;
+          items.push({ name: file.name, data: r.data, check: r.check });
+        }, function (err) { err.fileName = file.name; throw err; });
+      });
+    });
+    return chain.then(function () {
+      var set = RebelBackup.assembleSet(items.map(function (x) { return { name: x.name, check: x.check }; }));
+      if (files.length > 1 && set.standalone) {
+        throw RebelBackup.BackupError('These files are not parts of one backup. Choose a single backup file, or every file of one backup set together.', 'set');
+      }
+      if (!set.ok) throw RebelBackup.BackupError(set.problems.join(' '), 'set');
+      var first = items[set.order[0]], books = [], problems = [], verified = 0, hasIntegrity = true;
+      set.order.forEach(function (i) {
+        var it = items[i];
+        it.data.books.forEach(function (b) { books.push(b); });
+        it.check.problems.forEach(function (p) { problems.push(p); });
+        verified += it.check.verified;
+        if (!it.check.hasIntegrity) hasIntegrity = false;
+      });
+      var shape = first.check.shape, parsed;
+      if (shape === 'array') parsed = books;
+      else if (shape === 'book') parsed = books[0];
+      else { parsed = {}; Object.keys(first.data).forEach(function (k) { parsed[k] = first.data[k]; }); parsed.books = books; }
+      return { parsed: parsed, names: files.map(function (f) { return f.name; }), problems: problems, hasIntegrity: hasIntegrity, verified: verified, set: set.set, shape: shape, books: books.length, items: items };
+    });
+  }
+
+  function backupReadFailure(err, label) {
+    var name = (err && err.fileName) || label;
+    if (err && err.code === 'no-books') return '"' + name + '" is valid JSON but contains no books.\n\nMake sure you picked the file created by "Backup all".';
+    if (err && err.code === 'set') return err.message;
+    if (err && (err.code === 'book-too-large' || err.code === 'read')) return '"' + name + '" could not be opened: ' + err.message;
+    return '"' + name + '" looks like a backup but is damaged, so it could not be read (' + (err && err.message) + ').\n\nIf the download was interrupted, make a fresh backup and try again.';
+  }
+
+  /* Open a backup file, or all the files of a set, in the import dialog. */
+  function openBackupFiles(files) {
+    var label = files.length > 1 ? 'Backup set of ' + files.length + ' files' : files[0].name;
+    var empty = files.filter(function (f) { return f.size === 0; })[0];
+    if (empty) { alert('"' + empty.name + '" is empty — there was nothing to import.'); return; }
+    var bytes = files.reduce(function (n, f) { return n + f.size; }, 0), mine = estimateLibraryBytes(db.books);
+    if (bytes + mine > OPEN_BACKUP_WARN &&
+        !confirm('These backup files are ' + sizeLabel(bytes) + ' and the library on this device is about ' + sizeLabel(mine) + '. Opening them holds both in memory at once, about ' + sizeLabel(bytes + mine) + '.\n\nSome browsers, and every iPad, run out of memory well before that, and the page may stop responding. Nothing is written until you confirm on the next screen, and your library on this device is not changed by reading.\n\nContinue?')) return;
+    var ui = openReadProgress('Reading ' + label);
+    loadBackupFiles(files, ui).then(function (res) {
+      closeReadProgress();
+      var books = booksFromJSON(res.parsed);
+      if (!books) { alert('"' + label + '" is valid JSON but contains no books.\n\nMake sure you picked the file created by "Backup all".'); return; }
+      if (!books.length) {
+        alert('Could not find any writing in "' + label + '".\n\n' +
+          'To move books between devices, open the library on the device you wrote them on, ' +
+          'tap "Backup all", and import the .json file it downloads. ' +
+          'Markdown, text and HTML files can also be imported as a new book.');
+        return;
+      }
+      openImportDialog(label, books, books.length && res.parsed ? res.parsed : null, { integrity: res });
+    }, function (err) {
+      closeReadProgress();
+      if (err && err.code === 'cancelled') return;
+      alert(backupReadFailure(err, label));
+    });
+  }
 
   librarySearch.addEventListener('input', renderLibrary);
   librarySearch.addEventListener('search', renderLibrary); // native clear button
@@ -2437,7 +2829,11 @@
     });
   }
 
+  /* A recovery file still being made must not finish and download after the screen that asked for it is gone. */
+  function stopRecoveryBuild(r) { if (r && r.state === 'building' && r.cancel) r.cancel(); }
+
   function endSession(s) {
+    stopRecoveryBuild(s.gate);
     s.entries.forEach(function (e) { e.file = null; e.book = null; });   // release the file handles and any text
     if (importSession === s) importSession = null;
   }
@@ -3041,7 +3437,7 @@
       var g = el('div', 'import-section');
       box.appendChild(g);
       renderRecoveryInto(g, s.gate, {
-        download: function () { takeRecovery(s.gate, function (m) { a.status = m; }); renderAttention(s, box); },
+        download: function () { takeRecovery(s.gate, function (m) { a.status = m; }, function () { if (importSession === s && s.attention === a) renderAttention(s, box); }); renderAttention(s, box); },
         changed: function () { renderAttention(s, box); }
       });
     }
@@ -3579,9 +3975,15 @@
   $('#import-file').addEventListener('change', function () {
     var picked = Array.prototype.slice.call(this.files || []);
     this.value = '';
+    // Several .json files are the parts of one large backup (D-024): they are read, checked and put in order
+    // together. Any other mix is a bulk import, as before.
+    if (picked.length > 1 && picked.every(isBackupName)) { openBackupFiles(picked.sort(naturalByName)); return; }
     if (picked.length > 1) { startSession(picked); return; }
     var file = picked[0];
     if (!file) return;
+    // A backup is read as bytes and checked book by book, never as one string, so a library larger than the
+    // JavaScript string limit opens the same way as a small one (D-024).
+    if (isBackupName(file)) { openBackupFiles([file]); return; }
     // One Word file, a picture, or a format that is known not to work gets the same file list as a bulk import,
     // so it is reported in the same words. Backups, prose and unknown names keep the original single-file path.
     var kind = RebelBatch.classify(file.name, file.type);
@@ -3721,22 +4123,6 @@
     }).join('|');
   }
 
-  /* Serialise the current library and prove the text parses back to the same
-     shape before it is offered for download. Throws if it cannot. */
-  function buildRecoveryFile() {
-    flushSave();
-    var text = backupText();
-    var back = JSON.parse(text);
-    function chapterTotal(list) {
-      return list.reduce(function (n, b) { return n + (Array.isArray(b.chapters) ? b.chapters.length : 0); }, 0);
-    }
-    if (!back || !Array.isArray(back.books) || back.books.length !== db.books.length ||
-        chapterTotal(back.books) !== chapterTotal(db.books)) {
-      throw new Error('the backup did not read back correctly');
-    }
-    return { text: text, bytes: text.length };
-  }
-
   function setImportStatus(text, bad) {
     importStatus.textContent = text || '';
     importStatus.className = 'import-status' + (bad ? ' import-status-bad' : '');
@@ -3844,6 +4230,7 @@
      confirmed, filename, bytes, stamp}). hooks.download starts a download; hooks.changed runs when the box is ticked. */
   function renderRecoveryInto(box, r, hooks) {
     box.innerHTML = '';
+    r.paint = null;
     box.appendChild(el('h3', 'compare-group-title', 'Recovery file'));
 
     if (!needsRecovery()) {
@@ -3851,7 +4238,26 @@
       return;
     }
     box.appendChild(el('p', 'compare-sub',
-      'Before anything is written, save a full copy of this library. It is the same file "Backup all" makes.'));
+      'Before anything is written, save a full copy of this library. It is the same backup "Backup all" makes' +
+      (estimateLibraryBytes(db.books) > preferredPartMiB() * 1048576 ? ', here a set of several files because the library is large' : '') + '.'));
+
+    if (r.state === 'building') {
+      var bar = el('div', 'goal-bar'), fill = el('div', 'goal-fill');
+      bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Recovery file progress');
+      bar.appendChild(fill); box.appendChild(bar);
+      var txt = el('p', 'compare-sub'); txt.setAttribute('role', 'status'); box.appendChild(txt);
+      var stop = el('button', 'btn btn-small', 'Cancel');
+      stop.type = 'button';
+      stop.addEventListener('click', function () { if (r.cancel) r.cancel(); stop.disabled = true; });
+      box.appendChild(stop);
+      r.paint = function () {
+        var pr = r.progress || {};
+        fill.style.width = Math.round((pr.fraction || 0) * 100) + '%';
+        txt.textContent = r.stopping ? 'Stopping…' : backupPhaseText(pr);
+      };
+      r.paint();
+      return;
+    }
 
     var row = el('div', 'import-recovery-row');
     var dl = el('button', 'btn' + (r.state === 'none' ? ' btn-primary' : ''), r.state === 'none' ? 'Download recovery file' : 'Download again');
@@ -3864,10 +4270,12 @@
 
     // The browser reports that a download was requested, never that it finished
     // or where it went. So the app says only what it did, and asks the person.
+    var many = r.files && r.files.length > 1;
     box.appendChild(el('p', 'compare-sub',
-      'Your browser was asked to download ' + r.filename + ' (' + Math.round(r.bytes / 1024).toLocaleString() +
-      ' KB, ' + plural(db.books.length, 'book') + '). ' +
-      'Browsers do not tell this app whether a download finished or where it went — look for the file in your downloads before continuing.'));
+      'Your browser was asked to download ' + (many ? plural(r.files.length, 'file') + ' (' + r.filename + ')' : r.filename) + ' (' + Math.round(r.bytes / 1024).toLocaleString() +
+      ' KB, ' + plural(db.books.length, 'book') + '), each read back and compared with the library first. ' +
+      'Browsers do not tell this app whether a download finished or where it went — look for ' + (many ? 'all of the files' : 'the file') + ' in your downloads before continuing.' +
+      (many ? ' If your browser asked to allow several downloads, choose Allow; if only some arrived, use “Download again”.' : '')));
     var label = el('label', 'import-confirm');
     var cb = document.createElement('input');
     cb.type = 'checkbox';
@@ -3877,25 +4285,36 @@
       hooks.changed();
     });
     label.appendChild(cb);
-    label.appendChild(document.createTextNode(' I have checked that ' + r.filename + ' is saved on this device'));
+    label.appendChild(document.createTextNode(many ? ' I have checked that all ' + r.files.length + ' recovery files are saved on this device' : ' I have checked that ' + r.filename + ' is saved on this device'));
     box.appendChild(label);
   }
 
-  /* Build and download the recovery file, recording what was done in r. Returns false (and says why) if it cannot be made. */
-  function takeRecovery(r, say) {
-    var file;
-    try {
-      file = buildRecoveryFile();
-    } catch (e) {
-      r.state = 'none';
-      say('The recovery file could not be created (' + e.message + '), so nothing can be written. Nothing was changed.', true);
-      return false;
-    }
-    var name = 'rebel-archives-recovery-' + todayKey() + '.json';
-    download(name, 'application/json', file.text);
-    r.state = 'started'; r.filename = name; r.bytes = file.bytes; r.stamp = libraryStamp(); r.books = db.books.length; r.at = Date.now();
+  /* Make the recovery file (a set of files for a large library), check it by reading it back, and hand it to the
+     browser, recording what was done in r. Asynchronous: r.state is 'building' meanwhile and r.paint shows progress.
+     `say` reports a failure; `repaint` redraws the panel that owns r. Never leaves a half-made file looking complete. */
+  function takeRecovery(r, say, repaint) {
+    if (r.state === 'building') return;
+    var stamp = libraryStamp(), job = { cancelled: false };
+    r.state = 'building'; r.stopping = false; r.progress = { fraction: 0, phase: 'writing', part: 1, parts: 1 };
+    r.cancel = function () { job.cancelled = true; r.stopping = true; if (r.paint) r.paint(); };
     say('');
-    return true;
+    if (repaint) repaint();
+    runBackup({ prefix: 'rebel-archives-recovery', cancelled: function () { return job.cancelled; },
+      onProgress: function (p) { r.progress = p; if (r.paint) r.paint(); } }).then(function (res) {
+      r.cancel = null;
+      if (libraryStamp() !== stamp) throw RebelBackup.BackupError('the library changed while the file was being made', 'changed');
+      r.state = 'started';
+      r.files = res.files;
+      r.filename = res.files.length === 1 ? res.files[0].name : res.files[0].name.replace(/-part-1-of-\d+\.json$/, '') + '-part-1-of-' + res.parts + ' … part-' + res.parts + '-of-' + res.parts;
+      r.bytes = res.bytes; r.stamp = stamp; r.books = res.books; r.at = Date.now();
+      say('');
+      if (repaint) repaint();
+    }).catch(function (err) {
+      r.cancel = null; r.state = 'none'; r.files = [];
+      say(err && err.code === 'cancelled' ? 'The recovery file was cancelled. Nothing was changed.'
+        : 'The recovery file could not be created (' + backupErrorText(err) + '), so nothing can be written. Nothing was changed.', true);
+      if (repaint) repaint();
+    });
   }
 
   function renderRecovery() {
@@ -3907,8 +4326,7 @@
     var p = pendingImport;
     if (!p || importBusy) return;
     if (!p.recovery || p.recovery.state === undefined) p.recovery = { state: 'none' };
-    takeRecovery(p.recovery, setImportStatus);
-    refreshImport();
+    takeRecovery(p.recovery, setImportStatus, function () { if (pendingImport === p) refreshImport(); });
   }
 
   /* ---- merge panel ---- */
@@ -4223,6 +4641,10 @@
       stamp: libraryStamp(),
       analysis: null, plan: null, validation: null, kept: null, keptRemaps: []
     };
+    var ig = extra && extra.integrity;
+    // A backup whose checksums do not match must not replace the library: copies and merging still show the person
+    // exactly what is in it, but "Restore entire library" is withdrawn (D-024).
+    p.integrityBad = !!(ig && ig.problems && ig.problems.length);
     resetImportChrome();
     importBody.innerHTML = '';
     setImportStatus('');
@@ -4232,6 +4654,18 @@
 
     importBody.appendChild(el('p', 'compare-note',
       plural(books.length, 'book') + ' found. Nothing is written until you confirm below.'));
+    if (ig) {
+      if (ig.set && ig.set.parts > 1) importBody.appendChild(el('p', 'compare-sub', 'These ' + ig.set.parts + ' files are one backup set: ' + plural(ig.books, 'book') + ' in all, put together in part order.'));
+      if (p.integrityBad) {
+        importBody.appendChild(el('p', 'compare-warning', 'Checksum problem: ' + ig.problems.slice(0, 5).join(' ') +
+          (ig.problems.length > 5 ? ' …and ' + (ig.problems.length - 5) + ' more.' : '') +
+          ' The file was changed or damaged after it was made, so “Restore entire library” is not offered. You can still look at what it holds, import copies of books you can open, or merge.'));
+      } else if (ig.hasIntegrity) {
+        importBody.appendChild(el('p', 'compare-sub', 'Checked: ' + (ig.verified === 1 ? 'the book matches its checksum' : 'every one of the ' + ig.verified + ' books matches its checksum') + '.'));
+      } else {
+        importBody.appendChild(el('p', 'compare-sub', 'The structure was checked. This backup was made before checksums were added, so its contents cannot be compared with a checksum.'));
+      }
+    }
     if (extra && extra.dupNote) {
       importBody.appendChild(el('p', 'compare-warning', extra.dupNote + ' It is only added again if you import it here, and then as a separate new book; nothing already in your library is changed.'));
     }
@@ -4259,7 +4693,7 @@
     var modes = [['copies', 'Import as copies', books.length > 1 ? 'Add every book in the file as a new copy.' : 'Add it as a new book.']];
     if (books.length > 1) modes.push(['selected', 'Import selected books', 'Choose which books to add as new copies.']);
     if (p.analysis) modes.push(['merge', 'Merge into this library', 'Combine matching books chapter by chapter, keeping every version you choose to keep.']);
-    if (p.validation) modes.push(['restore', 'Restore entire library', 'Replace this library with the file’s. Needs a recovery file and a typed confirmation.']);
+    if (p.validation && !p.integrityBad) modes.push(['restore', 'Restore entire library', 'Replace this library with the file’s. Needs a recovery file and a typed confirmation.']);
 
     if (modes.length > 1) {
       var modeBox = el('div', 'import-section');
@@ -4332,6 +4766,7 @@
 
   function closeImportDialog() {
     if (importBusy) return;
+    if (pendingImport) { stopRecoveryBuild(pendingImport.recovery); if (pendingImport.session) stopRecoveryBuild(pendingImport.session.gate); }
     importModal.hidden = true;
     importBody.innerHTML = '';
     pendingImport = null;
@@ -4458,49 +4893,58 @@
   });
 
   $('#compare-file').addEventListener('change', function () {
-    var file = this.files[0];
+    var picked = Array.prototype.slice.call(this.files || []).sort(naturalByName);
     this.value = '';
-    if (!file) return;
-    var reader = new FileReader();
-    reader.onerror = function () { alert('Could not read "' + file.name + '".'); };
-    reader.onload = function () {
-      var other;
-      try {
-        other = JSON.parse(String(reader.result || '').replace(/^﻿/, ''));
-      } catch (e) {
-        alert('"' + file.name + '" is not readable as a backup file (' + e.message + ').');
-        return;
-      }
+    if (!picked.length) return;
+    var label = picked.length > 1 ? 'Backup set of ' + picked.length + ' files' : picked[0].name;
+    var ui = openReadProgress('Reading ' + label);
+    loadBackupFiles(picked, ui).then(function (res) {
+      closeReadProgress();
+      var other = res.parsed;
       if (!other || (!Array.isArray(other.books) && !Array.isArray(other))) {
-        alert('"' + file.name + '" does not contain a library to compare.');
+        alert('"' + label + '" does not contain a library to compare.');
         return;
       }
       try {
-        lastReport = RebelCompare.compareLibraries(db, other, {
-          leftName: 'This device', rightName: file.name
-        });
+        lastReport = RebelCompare.compareLibraries(db, other, { leftName: 'This device', rightName: label });
       } catch (e) {
         alert('Could not compare that file: ' + e.message);
         return;
       }
       renderCompareReport(lastReport);
       compareModal.hidden = false;
-    };
-    reader.readAsText(file);
+    }, function (err) {
+      closeReadProgress();
+      if (err && err.code === 'cancelled') return;
+      if (err && err.code === 'no-books') { alert('"' + ((err && err.fileName) || label) + '" does not contain a library to compare.'); return; }
+      if (err && err.code === 'set') { alert(err.message); return; }
+      alert('"' + ((err && err.fileName) || label) + '" is not readable as a backup file (' + (err && err.message) + ').');
+    });
   });
 
   $('#compare-save').addEventListener('click', function () {
     if (!lastReport) return;
-    download('library-comparison-' + todayKey() + '.json', 'application/json',
-      JSON.stringify(stripReportContent(lastReport), null, 2));
+    var text;
+    try { text = JSON.stringify(stripReportContent(lastReport), null, 2); }
+    catch (e) { alert('The comparison report could not be saved (' + e.message + ').'); return; }
+    download('library-comparison-' + todayKey() + '.json', 'application/json', text);
   });
 
   /* The report holds whole chapters for comparison; a saved copy does not
      need the manuscripts themselves. */
   function stripReportContent(report) {
-    return JSON.parse(JSON.stringify(report, function (key, value) {
-      return key === 'content' ? undefined : value;
-    }));
+    // A copy built by walking the report, rather than a stringify/parse round trip of text that still holds
+    // every chapter: a large library's report would hit the string limit before the content was dropped.
+    function copy(v) {
+      if (Array.isArray(v)) return v.map(copy);
+      if (v && typeof v === 'object') {
+        var o = {};
+        Object.keys(v).forEach(function (k) { if (k !== 'content') o[k] = copy(v[k]); });
+        return o;
+      }
+      return v;
+    }
+    return copy(report);
   }
 
   function el(tag, className, text) {
@@ -4826,7 +5270,7 @@
           'Download it to compare it here with “Compare” or bring parts in with “Import”. Nothing has been changed.',
         buttons: [{ label: 'Download the original-storage copy', run: function () {
           peekLegacy(true).then(function (q) {
-            if (q.library) download('rebel-archives-original-storage-' + todayKey() + '.json', 'application/json', JSON.stringify(q.library, null, 2));
+            if (q.library) openBackupDialog({ library: q.library, prefix: 'rebel-archives-original-storage', title: 'Original-storage copy' });
           });
         } }]
       });

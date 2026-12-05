@@ -19,7 +19,9 @@ const { left, right } = require('../fixtures/synthetic-libraries.js');
 
   H.section('Backup all');
   const [d] = await Promise.all([page.waitForEvent('download'), page.click('#btn-backup')]);
-  H.ok(JSON.stringify(JSON.parse(fs.readFileSync(await d.path(), 'utf8'))) === JSON.stringify(left) && /^rebel-archives-backup-/.test(d.suggestedFilename()), 'backup is the whole library, same name pattern');
+  await page.waitForFunction(() => /done/.test(document.querySelector('#backup-title').textContent));
+  await page.click('#backup-close');
+  H.ok(JSON.stringify(t.libraryOf(fs.readFileSync(await d.path(), 'utf8'))) === JSON.stringify(left) && /^rebel-archives-backup-/.test(d.suggestedFilename()), 'backup is the whole library, same name pattern');
 
   H.section('editing still saves');
   await page.locator('.book-card:not(.book-card-new)').first().click();

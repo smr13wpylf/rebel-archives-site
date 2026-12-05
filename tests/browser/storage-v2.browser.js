@@ -52,7 +52,7 @@ const pretty = l => JSON.stringify(l, null, 2);
   H.ok(seeded.puts === 1 + rich.books.length + rich.books.reduce((n, b) => n + b.chapters.length, 0), 'first save wrote every record: ' + seeded.puts);
   await pg.reload(); await pg.waitForSelector('.book-card');
   H.ok(await t2.cards() === rich.books.length, 'all ' + rich.books.length + ' books load');
-  const backup = await t2.backupText();
+  const backup = t2.withoutTrailer(await t2.backupText());
   H.ok(backup === pretty(rich), 'Backup all is byte-identical to the original library (' + Math.round(backup.length / 1000) + ' KB, unknown fields, cover, notes, photo, hostile markup, key order)');
   const stored = await t2.readV2();
   H.ok(stored.json === pretty(rich), 'and so is what is stored');

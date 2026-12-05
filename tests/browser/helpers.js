@@ -74,10 +74,12 @@ async function start(options) {
     await t.page.waitForFunction(() => !/How to import/.test(document.querySelector('#import-title').textContent) && document.querySelector('#progress-modal').hidden && !document.querySelector('#import-modal').hidden, null, { timeout: 120000 });
   };
   t.mode = value => t.page.check('input[name=import-mode][value=' + value + ']');
+  // A backup file as the library it holds: the `integrity` trailer (D-024) is the file's own, not library data.
+  t.libraryOf = text => { const o = JSON.parse(text); if (o && !Array.isArray(o)) delete o.integrity; return o; };
   t.recover = async () => {
     const [dl] = await Promise.all([t.page.waitForEvent('download'), t.page.click('text=Download recovery file')]);
     await t.page.check('.import-confirm input[type=checkbox]');
-    return JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+    return t.libraryOf(fs.readFileSync(await dl.path(), 'utf8'));
   };
   t.applyAndWait = async () => {
     await t.page.click('#import-apply');
@@ -118,7 +120,16 @@ async function start(options) {
     IDBObjectStore.prototype.put = function (v, k) { window.__puts.push({ store: this.name, key: Array.isArray(k) ? k.join('/') : k, size: v && typeof v === 'object' ? Object.keys(v).reduce((n, f) => n + (typeof v[f] === 'string' ? v[f].length : 0), 0) : 0 }); return orig.apply(this, arguments); };
   });
   t.takePuts = () => t.page.evaluate(() => { const p = window.__puts; window.__puts = []; return p; });
-  t.backupText = async () => { const [d] = await Promise.all([t.page.waitForEvent('download'), t.page.click('#btn-backup')]); return fs.readFileSync(await d.path(), 'utf8'); };
+  // "Backup all" opens a dialog that reports completion and stays until closed (D-024). These click it, return the
+  // downloaded file's text, and close the dialog. A one-part backup is the old file plus a trailing `integrity` member.
+  t.backupText = async () => {
+    const [d] = await Promise.all([t.page.waitForEvent('download', { timeout: 600000 }), t.page.click('#btn-backup')]);
+    await t.page.waitForFunction(() => /done|failed/.test(document.querySelector('#backup-title').textContent), null, { timeout: 600000 });
+    await t.page.click('#backup-close');
+    return fs.readFileSync(await d.path(), 'utf8');
+  };
+  // The text exactly as JSON.stringify(library, null, 2) would have written it, with the trailer removed.
+  t.withoutTrailer = text => { const i = text.lastIndexOf(',\n  "integrity": '); return i < 0 ? text : text.slice(0, i) + '\n}'; };
   t.close = () => t.browser.close();
   return t;
 }

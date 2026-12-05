@@ -264,8 +264,7 @@ const READ = () => {
   H.ok(/Gamma \[2\]three/.test(txt), 'text export too');
 
   await page.click('#btn-back');
-  const [bd] = await Promise.all([page.waitForEvent('download'), page.click('#btn-backup')]);
-  const backup = fs.readFileSync(await bd.path(), 'utf8');
+  const backup = await t.backupText();
   await t.choose('copy.json', backup); await t.recover(); await t.applyAndWait();
   await page.locator('.book-card', { hasText: 'Notes Book' }).nth(1).click(); await page.waitForSelector('#editor');
   await page.locator('#chapter-list > *').first().click();

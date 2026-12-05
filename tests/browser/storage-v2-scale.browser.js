@@ -126,6 +126,8 @@ async function typeAndMeasure(t, label) {
   H.section('a full backup of it, checked against the sources');
   t0 = Date.now();
   const [bd] = await Promise.all([page.waitForEvent('download', { timeout: 600000 }), page.click('#btn-backup')]);
+  await page.waitForFunction(() => /done|failed/.test(document.querySelector('#backup-title').textContent), null, { timeout: 600000 });
+  await page.click('#backup-close');
   const backupPath = await bd.path();
   console.log('        Backup all: ' + mb(fs.statSync(backupPath).size) + ' in ' + sec(Date.now() - t0));
   const backup = JSON.parse(fs.readFileSync(backupPath, 'utf8'));

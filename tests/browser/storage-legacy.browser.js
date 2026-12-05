@@ -22,8 +22,7 @@ const { left } = require('../fixtures/merge-libraries.js');
   const stored = JSON.parse(await t.readDB());
   H.ok(stored.books.length === 3 && stored.books[2].chapters[0].content.includes(' edited'), 'the edit is in the one stored library record');
   await page.click('#btn-back');
-  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#btn-backup')]);
-  const backup = fs.readFileSync(await d.path(), 'utf8');
+  const backup = t.withoutTrailer(await t.backupText());
   H.ok(backup === JSON.stringify(JSON.parse(await t.readDB()), null, 2), 'Backup all is byte-for-byte the stored library');
   H.ok(JSON.stringify(await dbs()) === JSON.stringify(['rebelArchives']), 'still only the original database');
 

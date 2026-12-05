@@ -286,7 +286,7 @@ const many = (prefix, count, make) => Array.from({ length: count }, (_, i) => wr
   H.ok(/Your library has changed since this import last saved/.test(chg) && /fresh one/.test(chg), 'on the next write the import notices and asks for a fresh recovery file');
   H.ok(await btn('Continue').isDisabled(), 'Continue waits for that file');
   const downloadsBefore = downloads.length;
-  const rec2 = await (async () => { const [dl] = await Promise.all([page.waitForEvent('download'), btn('Download recovery file').click()]); await page.check('#auto-attention .import-confirm input'); return JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); })();
+  const rec2 = await (async () => { const [dl] = await Promise.all([page.waitForEvent('download'), btn('Download recovery file').click()]); await page.check('#auto-attention .import-confirm input'); return t.libraryOf(fs.readFileSync(await dl.path(), 'utf8')); })();
   H.ok(JSON.stringify(rec2).includes('UNRELATED-EDIT') && rec2.books.length > left.books.length, 'the new recovery file includes the edit and the books saved so far');
   await btn('Continue').click();
   await finished();
