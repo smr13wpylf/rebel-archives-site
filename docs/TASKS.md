@@ -11,6 +11,7 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remains is
 **verification on real hardware and decisions**, in this order:
 
+0b. **Automatic import on the iPad** ([DEVICE_TESTING.md §K](DEVICE_TESTING.md#k-automatic-import-on-the-ipad)): one setup question, one recovery file, then many batches unattended; resume after the page is killed; rollback. Built and passing in Chromium (D-023); the iPad (file handles across many batches, backgrounding) is the open question.
 0a. **Batch import on the iPad** ([DEVICE_TESTING.md §J](DEVICE_TESTING.md#j-the-file-list-and-batches-on-the-ipad)): the file list, "Save batch and continue", duplicates. Built and passing in Chromium (D-022); the iPad is the open question.
 0. **Word import on the iPad** ([DEVICE_TESTING.md §I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)):
    one file, a batch of 10-20, then the 241. Built and passing in Chromium (D-020); the iPad

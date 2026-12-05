@@ -203,7 +203,7 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docx-ui-'));
   const write = (name, buf) => { const f = path.join(dir, name); fs.writeFileSync(f, buf); return f; };
   const pickFiles = async files => { t._seen = t.dialogs.length; await page.setInputFiles('#import-file', files); };
-  const waitDialog = async (ms) => { for (let i = 0; i < (ms || 2400); i++) { if (await t.modalOpen() || t.dialogs.length > (t._seen || 0)) return; await page.waitForTimeout(50); } };
+  const waitDialog = async (ms) => { for (let i = 0; i < (ms || 2400); i++) { if (await t.modalOpen() || t.dialogs.length > (t._seen || 0)) break; await page.waitForTimeout(50); } if (await t.modalOpen()) await t.setupManual(); };
   const rx = n => new RegExp('^' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
   const rowOf = name => page.locator('.inv-table tbody tr', { has: page.locator('.inv-file', { hasText: rx(name) }) });
   const statusOf = async name => (await rowOf(name).locator('.st').innerText()).trim();
@@ -275,9 +275,9 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
     write('template.dotx', D.docx({ body: X.p('t') })), write('backup.json', '{"books":[]}'));
   const hashes = files.map(sha);
   const seen = [];
-  const watcher = (async () => { for (let i = 0; i < 6000; i++) { if (await t.modalOpen()) return; const v = await page.evaluate(() => { const m = document.querySelector('#progress-modal'); return m && !m.hidden ? [document.querySelector('#progress-file').textContent, document.querySelector('#progress-counts').textContent, document.querySelector('#progress-fill').style.width] : null; }); if (v) seen.push(v); await page.waitForTimeout(40); } })();
+  const watcher = (async () => { for (let i = 0; i < 6000; i++) { if (await t.modalOpen() && !/How to import/.test(await page.locator('#import-title').innerText())) return; const v = await page.evaluate(() => { const m = document.querySelector('#progress-modal'); return m && !m.hidden ? [document.querySelector('#progress-file').textContent, document.querySelector('#progress-counts').textContent, document.querySelector('#progress-fill').style.width] : null; }); if (v) seen.push(v); await page.waitForTimeout(40); } })();
   const t1 = Date.now();
-  await pickFiles(files); await waitDialog(6000); await watcher;
+  await pickFiles(files); await t.setupManual(); await watcher;
   const took = ((Date.now() - t1) / 1000).toFixed(1);
   body = await page.locator('#import-body').innerText();
   const chip = async label => Number(((await page.locator('.batch-chip', { hasText: label }).first().innerText().catch(() => '')).match(/(\d+)\s*$/) || [])[1] || 0);
@@ -311,6 +311,7 @@ d.add_heading('Beta Chapter',1); d.add_paragraph('Beta text.'); d.save(r'${ind}/
   await t.open(left); const b3 = await t.readDB();
   t.dialogs.length = 0;
   await pickFiles(files.slice(0, 200));
+  await t.startManual();
   await page.waitForSelector('#progress-modal:not([hidden])');
   await page.waitForFunction(() => /File ([5-9]|\d\d+) of 200/.test(document.querySelector('#progress-file').textContent));
   await page.click('#progress-cancel');

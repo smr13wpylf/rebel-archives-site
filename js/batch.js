@@ -256,7 +256,8 @@
     return {
       format: 'rebel-archives-import-manifest', version: 1,
       note: 'A list of files and what happened to each. It contains no manuscript text.',
-      generatedAt: iso(now || Date.now()), session: { id: session.id, startedAt: iso(session.startedAt), batches: session.batch || 0 },
+      generatedAt: iso(now || Date.now()), session: { id: session.id, startedAt: iso(session.startedAt), batches: session.batch || 0, mode: session.auto ? 'automatic' : 'review',
+        options: session.auto && session.options || null, state: session.state || '', recoveryFile: session.recovery && session.recovery.filename || '' },
       selected: rec.total, accountedFor: rec.accounted, counts: rec.counts,
       files: entries.map(rowOf)
     };
@@ -278,7 +279,108 @@
     return '﻿' + lines.join('\r\n') + '\r\n';
   }
 
+  /* ---------------- session journal (the pure parts; storage is js/journal.js) ---------------- */
+
+  var JOURNAL_STATES = { running: 1, paused: 1, finished: 1, cancelled: 1, rolledback: 1 };
+  var FINAL_STATES = { finished: 1, cancelled: 1, rolledback: 1 };
+  var MAX_ENTRIES = 20000;
+
+  function cleanText(v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; }
+  function cleanEntry(e) {
+    return {
+      name: cleanText(e.name, 500), size: cleanNum(e.size), modified: cleanNum(e.modified), kind: cleanText(e.kind, 12),
+      status: ORDER.indexOf(e.status) >= 0 ? e.status : STATUS.PENDING, detail: cleanText(e.detail, 600),
+      title: cleanText(e.title, 200), proposedTitle: cleanText(e.proposedTitle, 200), chapters: cleanNum(e.chapters), words: cleanNum(e.words),
+      fileSha: cleanHash(e.fileSha), contentSha: cleanHash(e.contentSha), duplicateOf: cleanText(e.duplicateOf, 600),
+      batch: cleanNum(e.batch), bookId: cleanText(e.bookId, 64), importedAt: cleanNum(e.importedAt), converter: cleanText(e.converter, 40),
+      rolledBack: e.rolledBack === true
+    };
+  }
+  function cleanBatch(b) {
+    return {
+      n: cleanNum(b.n), intentAt: cleanNum(b.intentAt), committedAt: cleanNum(b.committedAt), aborted: b.aborted === true,
+      items: (Array.isArray(b.items) ? b.items : []).slice(0, 5000).map(function (i) {
+        return { entry: cleanNum(i && i.entry), bookId: cleanText(i && i.bookId, 64), title: cleanText(i && i.title, 200), fp: cleanHash(i && i.fp) };
+      }).filter(function (i) { return i.bookId; })
+    };
+  }
+
+  /* What is written to the journal: everything about the session except files and text. */
+  function journalRecord(s, now) {
+    var o = s.options || {}, r = s.recovery;
+    return {
+      v: 1, id: String(s.id), startedAt: cleanNum(s.startedAt), updatedAt: now || Date.now(),
+      state: JOURNAL_STATES[s.state] ? s.state : 'paused',
+      options: { naming: o.naming === 'filename' ? 'filename' : 'document', unique: o.unique !== false, dup: o.dup === 'import' || o.dup === 'ask' ? o.dup : 'skip' },
+      recovery: r && r.filename ? { filename: cleanText(r.filename, 200), bytes: cleanNum(r.bytes), books: cleanNum(r.books), at: cleanNum(r.at) } : null,
+      saved: cleanNum(s.saved), batchCount: cleanNum(s.batch), note: cleanText(s.note, 600),
+      entries: s.entries.slice(0, MAX_ENTRIES).map(cleanEntry),
+      batches: (s.journalBatches || []).map(cleanBatch)
+    };
+  }
+
+  /* A record read back from storage is rebuilt the same way: the journal is data too. */
+  function cleanRecord(raw) {
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id || !Array.isArray(raw.entries)) return null;
+    var r = journalRecord({
+      id: raw.id, startedAt: raw.startedAt, state: raw.state, options: raw.options, recovery: raw.recovery, saved: raw.saved, batch: raw.batchCount,
+      note: raw.note, entries: raw.entries.filter(function (e) { return e && typeof e === 'object'; }), journalBatches: Array.isArray(raw.batches) ? raw.batches.filter(Boolean) : []
+    }, cleanNum(raw.updatedAt));
+    return r;
+  }
+
+  function isFinal(record) { return !!FINAL_STATES[record.state]; }
+
+  /* The book as it was written, as text to be hashed. Edit the title, a chapter, the author or the cover and it changes;
+     ids, timestamps and word counts are left out because opening a book moves them. */
+  function bookFingerprintText(book) {
+    return JSON.stringify([String(book.title || ''), String(book.author || ''), typeof book.cover === 'string' ? book.cover : '', book.notePlacement === 'end' ? 'end' : 'foot',
+      (book.chapters || []).map(function (c) { return [String(c.title || ''), String(c.content || '')]; })]);
+  }
+
+  /* A batch with an intent but no commit mark: did the library write happen? Judged only from what the library holds. */
+  function settleBatches(record, presentIds) {
+    var out = [];
+    record.batches.forEach(function (b) {
+      if (b.committedAt || b.aborted || !b.items.length) return;
+      var here = b.items.filter(function (i) { return presentIds[i.bookId] === true; }).length;
+      out.push({ n: b.n, outcome: here === b.items.length ? 'committed' : here === 0 ? 'notCommitted' : 'partial' });
+    });
+    return out;
+  }
+
+  /* Which books a rollback would remove. Only books this session wrote (by id), and only while they are still exactly as written.
+     fpNow maps a present book's id to the fingerprint it has now. */
+  function rollbackPlan(record, presentIds, fpNow) {
+    var plan = { remove: [], keep: [], missing: [] }, seen = {};
+    record.batches.forEach(function (b) {
+      b.items.forEach(function (i) {
+        if (seen[i.bookId]) return;
+        seen[i.bookId] = true;
+        if (presentIds[i.bookId] !== true) plan.missing.push({ id: i.bookId, title: i.title });
+        else if (i.fp && fpNow[i.bookId] === i.fp) plan.remove.push({ id: i.bookId, title: i.title });
+        else plan.keep.push({ id: i.bookId, title: i.title, reason: i.fp ? 'it has been edited since it was imported' : 'it has no record of how it was imported' });
+      });
+    });
+    return plan;
+  }
+
+  /* Choose the files again to resume: pair them with the journal's entries by name and size, each file once. */
+  function matchFiles(entries, files) {
+    var pool = {}, byEntry = {}, used = {}, missing = [], extra = [];
+    files.forEach(function (f, i) { var k = f.name + '\u0000' + f.size; (pool[k] = pool[k] || []).push(i); });
+    entries.forEach(function (e, i) {
+      var list = pool[e.name + '\u0000' + e.size];
+      if (list && list.length) { byEntry[i] = list.shift(); used[byEntry[i]] = true; }
+    });
+    entries.forEach(function (e, i) { if (byEntry[i] === undefined) missing.push(i); });
+    files.forEach(function (f, i) { if (!used[i]) extra.push(i); });
+    return { byEntry: byEntry, missing: missing, extra: extra };
+  }
+
   return {
+    journalRecord: journalRecord, cleanRecord: cleanRecord, isFinal: isFinal, bookFingerprintText: bookFingerprintText,
+    settleBatches: settleBatches, rollbackPlan: rollbackPlan, matchFiles: matchFiles,
     STATUS: STATUS, LABEL: LABEL, ORDER: ORDER, LIMITS: LIMITS, COLUMNS: COLUMNS,
     classify: classify, naturalCompare: naturalCompare, stem: stem, budget: budget,
     sha256Sync: sha256Sync, sha256Hex: sha256Hex, utf8: utf8, contentKey: contentKey,

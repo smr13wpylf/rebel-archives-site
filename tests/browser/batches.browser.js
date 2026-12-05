@@ -29,7 +29,7 @@ const estimate = lib => lib.books.reduce((n, b) => n + 1024 + (typeof b.cover ==
   // The closing summary is a table, not chips.
   const recon = async label => Number((await page.locator('.recon tbody tr', { has: page.locator('.st', { hasText: label }) }).first().locator('td').nth(1).innerText().catch(() => '0')) || 0);
   const title = () => page.locator('#import-title').innerText();
-  const pick = async files => { await page.setInputFiles('#import-file', files); await page.waitForFunction(() => !document.querySelector('#import-modal').hidden, null, { timeout: 120000 }); await page.waitForFunction(() => document.querySelector('#progress-modal').hidden); };
+  const pick = async files => { await page.setInputFiles('#import-file', files); await page.waitForFunction(() => !document.querySelector('#import-modal').hidden, null, { timeout: 120000 }); await t.setupManual(); await page.waitForFunction(() => document.querySelector('#progress-modal').hidden); };
   const lowerCaps = (cap, ceiling) => page.evaluate(([c, e]) => { const L = RebelBatch.LIMITS; L.batchCap = c; L.floor = 1000; L.ceiling = e; }, [cap, ceiling]);
   // Save the batch on screen and wait for the next screen (another batch, or the closing summary).
   const saveAndWait = async () => {

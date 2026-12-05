@@ -6,6 +6,91 @@ writes the next line of code.
 
 ---
 
+## D-023 · Automatic import: one recovery file per session, a write-ahead journal, and rollback by id — 2026-12-05
+
+**Why.** Manual batch review (D-022) works, but a long selection costs a recovery download, a
+checkbox and a review per batch. The request is an automatic mode that keeps every protection that
+matters. Before building it I reviewed what each existing protection actually guards, because
+"fewer prompts" must not mean "fewer guarantees".
+
+**Review: what the existing safeguards protect, and what survives automation.**
+
+| Safeguard (manual mode) | What it really guards | In automatic mode |
+| --- | --- | --- |
+| Recovery file, confirmed, before any write | The library as it was, if anything goes wrong | **Kept, once per session**, before the first batch. Valid for the whole session only while the next two rows hold. |
+| Stamp check at write time (`libraryStamp`) | A write built on a library that changed after the recovery file was made | **Kept, per batch**: after each commit the session records the new stamp; before the next commit the library must still match it. If not (an edit, another import, anything) the session **pauses** and a new recovery file is required before it continues. So a single recovery file is only ever relied on for a library that changed only through this session. |
+| Append-only build (`current.concat(new)`) | Existing books can never be altered, merged or replaced by an import | **Unchanged.** Auto mode has no other kind of write. This is why one recovery file can cover many batches: every batch only adds. |
+| Atomic `commitBooks` per batch | A failed write changes nothing | **Unchanged**, one transaction per batch, memory updated only after `oncomplete`. |
+| 96 MiB cap, shrinking with the library | Memory | **Unchanged**, recomputed before every batch. |
+| Duplicate detection from `sources` fingerprints | Importing the same file twice | **Kept, and now the second line of defence** (see resume). |
+| Preview and per-file untick | A human looked | **Replaced by up-front preferences** (naming, duplicates) and by pauses for genuine problems. Manual review stays as an option. |
+
+**The new problem: two stores, no shared transaction.** The library lives in one IndexedDB
+database; a journal of the session needs somewhere durable too. The journal goes in its **own
+database** (`rebelArchivesImports`, `js/journal.js`): the library's database is never altered, and a
+journal failure cannot corrupt it. But a library write and a journal write cannot be one transaction,
+so a crash can fall between them. The ordering that makes every interruption recoverable
+(**write-ahead intent**):
+
+1. *Intent*, durable (`oncomplete`) **before** the library write: batch number, and for every book
+   its pre-minted id, title, file name, fingerprints and a **fingerprint of the book as written**.
+2. The library commit (atomic).
+3. *Commit mark* in the journal.
+
+On resume, a batch with an intent and no commit mark is settled by **looking at the library**: all of
+its book ids present means the commit happened (mark it); none means it did not (redo it); anything
+in between is impossible, because the library write is one value or one transaction, and would be
+reported as an error, not guessed at. If the journal is lost entirely, the library's own `sources`
+records still stop a second import of the same files, and the recovery file still exists; only
+rollback by id is gone, and nothing is destroyed by its absence.
+
+**The journal** holds, per session: state (running, paused, finished, cancelled, rolled back), the
+preferences, the recovery file's name, size and book count, every file's entry (name, size, status,
+reason, fingerprints, title, saved book id), and the batches with their intents and commit marks. It
+holds **no manuscript text**. It is written at every checkpoint (session start, each intent, each
+commit, pause, finish, cancel, rollback). The newest 30 finished sessions are kept; an unfinished
+one is never pruned. If the journal cannot be written the session **pauses** rather than going on
+unrecorded, and automatic mode is not offered where the journal cannot be opened.
+
+**Interrupted sessions and resume.** A tab closed, crashed or reloaded mid-session leaves the
+journal in a non-final state, and the app offers **Resume**, **Roll back** or **Dismiss** next time. A
+`File` cannot be kept across a reload (keeping its bytes would copy the whole selection), so Resume
+asks for the same files again (the whole selection is fine): they are matched to the journal by name
+and size, anything already saved is **not converted again**, and fingerprints stop a mismatch.
+Because the library may have been changed since the interruption, **Resume asks for a new recovery
+file** (the old one no longer matches).
+
+**Rollback by id, protecting unrelated edits.** Rolling back removes **only books this session
+added**, found by the ids in the journal, and only **if the book is still exactly as it was written**
+(its fingerprint matches). A book the person has since edited, retitled or given a cover is
+**kept and reported**; a book that is already gone is reported; every other book is untouched. It is
+previewed, needs a **new recovery file** (confirmed), is guarded by the same stamp check, and is one
+atomic write that changes nothing if it fails. The recovery file is also the way to undo a rollback.
+Restoring the session's *own* recovery file instead would erase unrelated edits made since, which is
+exactly what rollback-by-id avoids.
+
+**Pauses.** Pause and Resume are buttons; Cancel keeps every batch already saved and discards only
+the unsaved one. The session also **pauses by itself** for: a batch that could not be saved (nothing
+changed; Retry or Stop); the journal could not be written; the library changed outside the session;
+the library about to exceed the size where one Chromium build refuses a write (once, then it carries
+on if told to); five files in a row that could not even be read (the signal that a device has
+dropped its file handles); and, if chosen, duplicates ("Pause and let me decide").
+
+**Preferences chosen once:** titles from the document or always from the file name, and whether to
+make a title unique by adding the file name when it is already used; duplicates skipped (default),
+added as separate new books, or ask. Naming applies to manual review too.
+
+**Not covered, said plainly.** A second tab on the original storage can still overwrite (an existing
+limitation: the new storage detects it and the session pauses); the journal is per browser, like the
+library; the iPad behaviour of everything here, including file handles surviving many batches, is
+unverified; "Roll back" cannot recover a book the person edited, by design, and cannot bring back
+a book already deleted.
+
+**Verified (headless Chromium, Linux, not iPad).** `tests/browser/auto-import.browser.js` and, with
+`--scale`, `auto-import-scale.browser.js` on a synthetic ~150 MB library. See STATUS.md for counts.
+
+---
+
 ## D-022 · Bulk import runs as a session of batches, with a complete file list, provenance and fingerprints — 2026-12-02
 
 **Problem.** The first real bulk import (241 files) showed that a long selection needs more than a

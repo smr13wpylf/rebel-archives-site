@@ -2248,7 +2248,7 @@
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
       reader.onload = function () { resolve(new Uint8Array(reader.result)); };
-      reader.onerror = function () { reject(new Error('could not be read. Try copying it into the Files app first, or choose it again.')); };
+      reader.onerror = function () { var err = new Error('could not be read. Try copying it into the Files app first, or choose it again.'); err.readError = true; reject(err); };
       reader.readAsArrayBuffer(file);
     });
   }
@@ -2304,22 +2304,30 @@
     return {
       file: file, name: file.name, size: file.size, modified: file.lastModified || 0, kind: c.kind,
       status: c.status, detail: sentence(c.detail), title: '', proposedTitle: '', chapters: 0, words: 0, chars: 0,
-      fileSha: '', contentSha: '', duplicateOf: '', notes: [], carried: null, batch: 0, bookId: '', importedAt: 0, book: null, forced: false
+      fileSha: '', contentSha: '', duplicateOf: '', notes: [], carried: null, batch: 0, bookId: '', importedAt: 0, book: null, forced: false, decided: false, readFailed: false, converter: '', rolledBack: false
     };
   }
 
   function entriesWith(s, status) { return s.entries.filter(function (e) { return e.status === status; }); }
 
+  var DEFAULT_OPTIONS = { naming: 'document', unique: true, dup: 'skip' };
+
   function startSession(files) {
     var s = importSession = {
-      id: uid(), startedAt: Date.now(), batch: 0, saved: 0, cancelled: false, held: 0, budget: 0, cursor: 0,
+      id: uid(), startedAt: Date.now(), batch: 0, saved: 0, cancelled: false, held: 0, budget: 0, cursor: 0, auto: false, state: 'running',
+      options: { naming: DEFAULT_OPTIONS.naming, unique: DEFAULT_OPTIONS.unique, dup: DEFAULT_OPTIONS.dup }, journalBatches: [], batchOpen: false, readFails: 0,
       entries: files.slice().sort(naturalByName).map(newEntry)
     };
+    // Two or more documents to read: ask once how to go about it. Fewer go straight to the file list.
+    if (waitingEntries(s).length >= 2) { openSetupDialog(s); return; }
     if (!entriesWith(s, S.PENDING).length) { openSessionDialog(s); return; }
     runBatch(s);
   }
 
-  function runBatch(s) {
+  /* Files still to be read. A resumed session can list files that were not chosen again; they wait, unread. */
+  function waitingEntries(s) { return s.entries.filter(function (e) { return e.status === S.PENDING && e.file; }); }
+
+  function beginBatch(s) {
     s.batch++;
     s.held = 0;
     s.cursor = 0;
@@ -2327,18 +2335,34 @@
     // library leaves of the ceiling, recomputed now that earlier batches have been added to it.
     s.libraryBytes = estimateLibraryBytes(db.books);
     s.budget = RebelBatch.budget(s.libraryBytes);
-    var ctx = { index: RebelBatch.indexLibrary(db.books), file: Object.create(null), content: Object.create(null), converted: 0 };
+    s.ctx = { index: RebelBatch.indexLibrary(db.books), file: Object.create(null), content: Object.create(null), converted: 0 };
+  }
+
+  function nextPending(s) {
+    while (s.cursor < s.entries.length && !(s.entries[s.cursor].status === S.PENDING && s.entries[s.cursor].file)) s.cursor++;
+    return s.cursor < s.entries.length ? s.entries[s.cursor] : null;
+  }
+
+  // Always convert at least one file, so a batch can never be empty while files wait.
+  function batchDone(s) { return !nextPending(s) || (s.ctx.converted > 0 && s.held >= s.budget); }
+
+  function convertNext(s) {
+    var e = nextPending(s);
+    s.cursor++;
+    return convertEntry(s, e, s.ctx).then(function () { s.ctx.converted++; return e; });
+  }
+
+  function runBatch(s) {
+    beginBatch(s);
     openProgress(s);
 
     function next() {
       if (s.cancelled) { endCancelled(s); return; }
-      while (s.cursor < s.entries.length && s.entries[s.cursor].status !== S.PENDING) s.cursor++;
-      // Always convert at least one file, so a batch can never be empty while files wait.
-      if (s.cursor >= s.entries.length || (ctx.converted > 0 && s.held >= s.budget)) { closeProgress(); openSessionDialog(s); return; }
-      var e = s.entries[s.cursor++];
+      if (batchDone(s)) { closeProgress(); openSessionDialog(s); return; }
+      var e = nextPending(s);
       showProgress(s, e);
       // Yield between files so the page can repaint and Cancel can be pressed.
-      setTimeout(function () { convertEntry(s, e, ctx).then(function () { ctx.converted++; next(); }); }, 0);
+      setTimeout(function () { convertNext(s).then(next); }, 0);
     }
     next();
   }
@@ -2372,7 +2396,8 @@
       if (!book) throw new Error('no writing found.');
       e.book = book;
       e.status = S.CONVERTED;
-      e.proposedTitle = e.title = book.title;
+      e.proposedTitle = book.title;
+      e.title = s.options.naming === 'filename' ? base : book.title;
       e.chapters = book.chapters.length;
       e.words = bookTotalWords(book);
       e.chars = book.chapters.reduce(function (n, c) { return n + c.content.length; }, 0);
@@ -2391,6 +2416,7 @@
       e.status = S.READY;
       e.detail = e.notes.length ? 'Notes: ' + e.notes.join('; ') + '.' : '';
     }).catch(function (err) {
+      e.readFailed = !!(err && err.readError);
       fail(e, (err && (err.userMessage || err.message)) || 'could not be read.');
     });
   }
@@ -2425,7 +2451,7 @@
   }
 
   function continueSession(s) {
-    if (entriesWith(s, S.PENDING).length) runBatch(s); else showReconciliation(s);
+    if (waitingEntries(s).length) runBatch(s); else showReconciliation(s);
   }
 
   /* ---- the inventory: every file, searchable, with editable titles ---- */
@@ -2536,6 +2562,7 @@
       p.rows.forEach(function (r) {
         var e = r.e;
         r.status.innerHTML = ''; r.status.appendChild(statusBadge(e.status));
+        if (e.rolledBack) r.status.appendChild(el('span', 'st st-skipped', 'rolled back'));
         r.detail.textContent = e.detail || '';
         if (r.cb) {
           var live = e.status === S.READY || e.status === S.SKIPPED || e.status === S.DUPLICATE;
@@ -2752,6 +2779,7 @@
     importCancel.disabled = false;
     importCancel.textContent = 'Close';
     importApply.hidden = true;
+    p.rollbackable = !!(s.auto && s.journalBatches && s.journalBatches.some(function (b) { return b.items.length; }) && s.saved > 0);
     $('#import-title').textContent = 'Import finished · every file accounted for';
 
     var rec = RebelBatch.reconcile(s.entries);
@@ -2779,10 +2807,761 @@
     table.appendChild(body);
     importBody.appendChild(table);
     importBody.appendChild(el('p', 'compare-sub', plural(s.saved, 'book') + ' saved to your library in ' + plural(s.batch, 'batch', 'batches') + '. Each book remembers its source file name, size and fingerprints, so choosing the same files again later reports them as duplicates instead of importing them twice.'));
+    if (s.auto) {
+      var o = s.options, committed = s.journalBatches.filter(function (b) { return b.committedAt; });
+      importBody.appendChild(el('p', 'compare-sub', 'Automatic import. Titles: ' + (o.naming === 'filename' ? 'always the file name' : 'the document’s own title') + (o.unique ? ', made unique' : '') +
+        '. Duplicates: ' + (o.dup === 'import' ? 'added as separate new books' : o.dup === 'ask' ? 'decided by you' : 'skipped') + '. ' +
+        (s.recovery ? 'Recovery file: ' + s.recovery.filename + '. ' : 'The library was empty, so there was no recovery file. ') +
+        (s.state === 'cancelled' ? 'Stopped before every file was done: what was saved stays saved. ' : '') +
+        'Checkpoints: ' + (committed.length ? committed.map(function (b) { return 'batch ' + b.n + ' (' + plural(b.items.length, 'book') + ')'; }).join(', ') : 'none') + '.' +
+        (s.note ? ' ' + s.note : '')));
+      if (p.rollbackable) importBody.appendChild(el('p', 'compare-sub', '“Roll back this import…” removes only the books this import added, and only those you have not edited since.'));
+    }
+    if (p.rollbackable) {
+      importApply.hidden = false;
+      importApply.className = 'btn btn-danger-solid';
+      importApply.textContent = 'Roll back this import…';
+      importApply.disabled = false;
+    }
     importBody.appendChild(buildInventory(p, true));
     p.syncInventory();
     importModal.hidden = false;
     importBody.scrollTop = 0;   // a new screen starts at its top, not where the last one was scrolled
+  }
+
+  /* ================= Automatic import (D-023) =================
+     Choose the files once, state the preferences once, confirm one recovery file, and the session converts and saves
+     batch after batch by itself. Every protection of the manual mode stays: each batch is one atomic write that only
+     ever appends, the memory budget is recomputed before each batch, and the library must still be exactly as this
+     session left it or the session pauses and asks for a fresh recovery file. A journal in its own database records an
+     intent before each write and a commit mark after it, so an interruption can always be settled by looking at the
+     library, a resume cannot import anything twice, and a rollback removes only this session's untouched books. */
+
+  var autoModal = $('#auto-modal');
+  var HEARTBEAT_MS = 5000, HEARTBEAT_STALE_MS = 15000, UNREADABLE_RUN = 5;
+
+  function noop() {}
+
+  function journalSave(s) {
+    s.lastJournal = Date.now();
+    return RebelJournal.put(RebelBatch.journalRecord(s));
+  }
+
+  function idsPresent() { var o = {}; db.books.forEach(function (b) { o[b.id] = true; }); return o; }
+
+  function bookFingerprint(book) {
+    return RebelBatch.sha256Hex(RebelBatch.utf8(RebelBatch.bookFingerprintText(book)));
+  }
+
+  function isTodo(e) { return e.status === S.PENDING || e.status === S.CONVERTING || e.status === S.CONVERTED || e.status === S.READY; }
+
+  /* ---- the question asked once, before anything is read ---- */
+
+  function section(title) {
+    var d = el('div', 'import-section');
+    d.appendChild(el('h3', 'compare-group-title', title));
+    importBody.appendChild(d);
+    return d;
+  }
+
+  function choice(box, name, value, label, hint, checked, onChange) {
+    var l = el('label', 'import-choice'), r = document.createElement('input');
+    r.type = 'radio'; r.name = name; r.value = value; r.checked = checked;
+    r.addEventListener('change', function () { if (r.checked) onChange(value); });
+    l.appendChild(r);
+    l.appendChild(el('strong', null, ' ' + label));
+    if (hint) l.appendChild(el('span', 'compare-sub', ' — ' + hint));
+    box.appendChild(l);
+    return r;
+  }
+
+  function openSetupDialog(s) {
+    resetImportChrome();
+    var p = pendingImport = { session: s, setup: true, mode: 'auto', recovery: { state: 'none' }, journalOK: null, rows: [] };
+    importBody.innerHTML = '';
+    setImportStatus('');
+    importBusy = false;
+    importCancel.disabled = false;
+    $('#import-title').textContent = 'How to import ' + plural(s.entries.length, 'file');
+    var waiting = waitingEntries(s).length, others = s.entries.length - waiting;
+    importBody.appendChild(el('p', 'compare-note', plural(waiting, 'document') + ' to read' +
+      (others ? ' and ' + plural(others, 'other file') + ' that will be listed but not imported (pictures, unsupported formats).' : '.') +
+      ' Nothing is read into your library until you start.'));
+
+    var modeBox = section('Mode');
+    p.autoRadio = choice(modeBox, 'setup-mode', 'auto', 'Automatic', 'save each batch as soon as it is ready, using the choices below. Pauses by itself if anything needs you.', true, function (v) { p.mode = v; refreshImport(); });
+    choice(modeBox, 'setup-mode', 'manual', 'Review each batch', 'look at every batch, edit titles and tick files before it is saved, with a recovery file each time.', false, function (v) { p.mode = v; refreshImport(); });
+
+    var nameBox = section('Titles');
+    choice(nameBox, 'setup-naming', 'document', 'The document’s own title', 'or its first heading; the file name if it has neither.', s.options.naming === 'document', function (v) { s.options.naming = v; });
+    choice(nameBox, 'setup-naming', 'filename', 'Always the file name', 'without its extension.', s.options.naming === 'filename', function (v) { s.options.naming = v; });
+    p.uniqueLabel = el('label', 'import-choice');
+    var u = document.createElement('input');
+    u.type = 'checkbox'; u.checked = s.options.unique;
+    u.addEventListener('change', function () { s.options.unique = u.checked; });
+    p.uniqueLabel.appendChild(u);
+    p.uniqueLabel.appendChild(document.createTextNode(' If a title is already used, add the file name to it (automatic mode)'));
+    nameBox.appendChild(p.uniqueLabel);
+
+    p.dupBox = section('Duplicates');
+    choice(p.dupBox, 'setup-dup', 'skip', 'Skip them', 'a file or text that is already in your library, or earlier in this selection, is listed and not imported.', s.options.dup === 'skip', function (v) { s.options.dup = v; });
+    choice(p.dupBox, 'setup-dup', 'import', 'Add them as separate new books', 'never replacing or merging into the existing one.', s.options.dup === 'import', function (v) { s.options.dup = v; });
+    choice(p.dupBox, 'setup-dup', 'ask', 'Pause and let me decide', 'the import waits whenever a batch contains duplicates.', s.options.dup === 'ask', function (v) { s.options.dup = v; });
+
+    p.recoveryBox = el('div', 'import-section');
+    importBody.appendChild(p.recoveryBox);
+    p.note = el('p', 'compare-sub');
+    importBody.appendChild(p.note);
+
+    RebelJournal.available().then(function (ok) { p.journalOK = ok; if (!ok) { p.mode = 'manual'; p.autoRadio.disabled = true; p.autoRadio.checked = false; importBody.querySelector('input[name=setup-mode][value=manual]').checked = true; } if (pendingImport === p) refreshImport(); });
+    refreshImport();
+    importModal.hidden = false;
+    importBody.scrollTop = 0;
+  }
+
+  function refreshSetup(p) {
+    var auto = p.mode === 'auto';
+    p.dupBox.hidden = !auto;
+    p.uniqueLabel.hidden = !auto;
+    p.recoveryBox.hidden = !auto;
+    if (auto) renderRecoveryInto(p.recoveryBox, p.recovery, { download: downloadRecovery, changed: function () { importApply.disabled = !canApplyImport(); } });
+    p.note.textContent = p.journalOK === false
+      ? 'Automatic import keeps a progress record in this browser, and it cannot be opened here, so only “Review each batch” is available.'
+      : auto ? 'Each batch is saved on its own and only ever adds books. You can pause, resume or cancel at any time, and roll the whole import back later from “Import history”.' : '';
+    importApply.className = 'btn btn-primary';
+    importApply.textContent = auto ? 'Start automatic import' : 'Start, and review each batch';
+    importApply.disabled = !canApplyImport();
+  }
+
+  function applySetup(p) {
+    var s = p.session;
+    if (p.mode === 'manual') { s.auto = false; closeImportDialog(); runBatch(s); return; }
+    if (needsRecovery() && libraryStamp() !== p.recovery.stamp) {
+      p.recovery = { state: 'none' };
+      setImportStatus('Your library changed after the recovery file was made, so that file no longer matches. Download a fresh one.', true);
+      refreshImport();
+      return;
+    }
+    flushSave();
+    s.auto = true;
+    s.state = 'running';
+    s.recovery = needsRecovery() ? { filename: p.recovery.filename, bytes: p.recovery.bytes, books: p.recovery.books, at: p.recovery.at } : null;
+    s.expectedStamp = libraryStamp();
+    importBusy = true;
+    importApply.disabled = true;
+    setImportStatus('Starting…');
+    journalSave(s).then(function () {
+      importBusy = false;
+      closeImportDialog();
+      autoRun(s);
+    }, function (err) {
+      importBusy = false;
+      s.auto = false;
+      setImportStatus('The progress record could not be created (' + ((err && err.name) || 'storage error') + '), so automatic import was not started. Nothing was read or changed. “Review each batch” still works.', true);
+      importApply.disabled = !canApplyImport();
+    });
+  }
+
+  /* ---- the running session ---- */
+
+  function titleSet(books) { var o = {}; books.forEach(function (b) { o[String(b.title || '').toLowerCase()] = true; }); return o; }
+
+  function uniqueTitles(s, ready) {
+    var used = titleSet(db.books);
+    ready.forEach(function (e) {
+      var t = String(e.title || '').trim().slice(0, 200) || RebelBatch.stem(e.name);
+      if (used[t.toLowerCase()]) {
+        var cand = (t + ' (' + RebelBatch.stem(e.name) + ')').slice(0, 200), n = 2;
+        while (used[cand.toLowerCase()]) cand = (t + ' (' + RebelBatch.stem(e.name) + ') ' + n++).slice(0, 200);
+        t = cand;
+      }
+      used[t.toLowerCase()] = true;
+      e.title = t;
+    });
+  }
+
+  function convertibleTotal(s) { return s.entries.filter(function (e) { return e.kind === 'word' || e.kind === 'text'; }).length; }
+  function doneCount(s) {
+    return s.entries.filter(function (e) {
+      return (e.kind === 'word' || e.kind === 'text') && (e.status === S.IMPORTED || e.status === S.DUPLICATE || e.status === S.FAILED || e.status === S.SKIPPED);
+    }).length;
+  }
+
+  function autoShow(s, current) {
+    autoModal.hidden = false;
+    var c = RebelBatch.reconcile(s.entries).counts, total = convertibleTotal(s), done = doneCount(s);
+    $('#auto-title').textContent = 'Automatic import · ' + plural(s.entries.length, 'file');
+    $('#auto-fill').style.width = (total ? Math.round(done / total * 100) : 100) + '%';
+    $('#auto-bar').setAttribute('aria-valuenow', String(done));
+    $('#auto-bar').setAttribute('aria-valuemax', String(total));
+    var head = s.state === 'running' ? (s.cancelRequested ? 'Stopping after this step…' : s.pauseRequested ? 'Pausing after this step…' : 'Running · batch ' + s.batch)
+      : s.state === 'paused' ? 'Paused. Nothing more is being read or saved.' : s.state === 'attention' ? 'Needs your attention' : 'Finishing…';
+    var eta = '';
+    var doneNow = done - (s.doneAtStart || 0);
+    if (s.state === 'running' && doneNow >= 5 && s.runStart) {
+      var mins = (Date.now() - s.runStart) / doneNow * (total - done) / 60000;
+      eta = mins < 1 ? ' · under a minute left' : ' · about ' + Math.round(mins) + ' min left';
+    }
+    $('#auto-state').textContent = head + ' · ' + done + ' of ' + total + ' files done' + eta;
+    $('#auto-file').textContent = s.saving ? 'Saving batch ' + s.batch + ' (' + plural(s.saving, 'book') + ')…' : current ? 'Reading ' + current.name : '';
+    var bad = c.failed + c.unsupported;
+    $('#auto-counts').textContent = 'Saved ' + plural(s.saved, 'book') + ' · ' + plural(c.duplicate, 'duplicate') + ' · ' + bad + ' could not be imported' + (c.image ? ' · ' + plural(c.image, 'picture') + ' set aside' : '') +
+      (waitingEntries(s).length ? ' · ' + waitingEntries(s).length + ' waiting' : '');
+    var attention = $('#auto-attention');
+    attention.hidden = s.state !== 'attention';
+    if (s.state === 'attention') renderAttention(s, attention);
+    var pause = $('#auto-pause');
+    pause.hidden = s.state === 'attention' || s.state === 'finishing';
+    pause.textContent = s.state === 'paused' ? 'Resume' : s.pauseRequested ? 'Pausing…' : 'Pause';
+    pause.disabled = s.pauseRequested || !!s.cancelRequested;
+    $('#auto-cancel').disabled = !!s.cancelRequested && s.running;
+    $('#auto-leave').hidden = s.state !== 'paused';
+  }
+
+  function renderAttention(s, box) {
+    var a = s.attention;
+    box.innerHTML = '';
+    box.appendChild(el('p', null, a.message));
+    if (a.items && a.items.length) {
+      var ul = el('ul', 'auto-list');
+      a.items.slice(0, 40).forEach(function (x) { ul.appendChild(el('li', null, x)); });
+      if (a.items.length > 40) ul.appendChild(el('li', null, '…and ' + (a.items.length - 40) + ' more'));
+      box.appendChild(ul);
+    }
+    if (a.remember) {
+      var rl = el('label', 'import-confirm'), rc = document.createElement('input');
+      rc.type = 'checkbox'; rc.checked = !!a.rememberChecked;
+      rc.addEventListener('change', function () { a.rememberChecked = rc.checked; });
+      rl.appendChild(rc);
+      rl.appendChild(document.createTextNode(' Do the same for the rest of this import'));
+      box.appendChild(rl);
+    }
+    var gated = !!a.gate && needsRecovery();
+    if (a.gate) {
+      var g = el('div', 'import-section');
+      box.appendChild(g);
+      renderRecoveryInto(g, s.gate, {
+        download: function () { takeRecovery(s.gate, function (m) { a.status = m; }); renderAttention(s, box); },
+        changed: function () { renderAttention(s, box); }
+      });
+    }
+    if (a.status) box.appendChild(el('p', 'compare-sub', a.status));
+    var row = el('div', 'modal-actions');
+    row.appendChild(el('span', 'modal-spacer'));
+    a.buttons.forEach(function (b) {
+      var btn = el('button', 'btn' + (b.primary ? ' btn-primary' : ''), b.label);
+      btn.type = 'button';
+      btn.disabled = !!(b.needsGate && gated && s.gate.state !== 'confirmed');
+      btn.addEventListener('click', b.run);
+      row.appendChild(btn);
+    });
+    box.appendChild(row);
+  }
+
+  function needAttention(s, spec) {
+    s.running = false;
+    s.saving = 0;
+    s.state = 'attention';
+    s.attention = spec;
+    s.gate = { state: 'none' };
+    journalSave(s).catch(noop);
+    autoShow(s);
+  }
+
+  function stopButton(s) { return { label: 'Stop here', run: function () { s.cancelRequested = true; finishCancel(s); } }; }
+
+  function autoRun(s) {
+    if (s.running) return;
+    s.running = true;
+    s.state = 'running';
+    s.pauseRequested = false;
+    s.attention = null;
+    s.runStart = Date.now();
+    s.doneAtStart = doneCount(s);
+    autoShow(s);
+
+    function step() {
+      if (s.cancelRequested) { s.running = false; finishCancel(s); return; }
+      if (s.pauseRequested) {
+        s.running = false; s.state = 'paused'; s.pauseRequested = false;
+        renderLibrary();
+        journalSave(s).catch(noop);
+        autoShow(s);
+        return;
+      }
+      if (Date.now() - (s.lastJournal || 0) > HEARTBEAT_MS) journalSave(s).catch(noop);
+      if (!s.batchOpen) {
+        if (!waitingEntries(s).length) { finishAuto(s); return; }
+        beginBatch(s);
+        s.batchOpen = true;
+      }
+      if (!batchDone(s)) {
+        var e = nextPending(s);
+        autoShow(s, e);
+        // Yield between files so the page can repaint and Pause or Cancel can be pressed.
+        setTimeout(function () {
+          convertNext(s).then(function (done) {
+            s.readFails = done.readFailed ? s.readFails + 1 : 0;
+            if (s.readFails >= UNREADABLE_RUN) {
+              needAttention(s, {
+                message: UNREADABLE_RUN + ' files in a row could not be read. On some devices the app loses access to chosen files after a while. What was saved is safe. You can continue (each unreadable file is listed as failed) or stop here and choose the remaining files again with Resume.',
+                buttons: [{ label: 'Continue', primary: true, run: function () { s.readFails = 0; autoRun(s); } }, stopButton(s)]
+              });
+              return;
+            }
+            step();
+          }).catch(unexpected);
+        }, 0);
+        return;
+      }
+      autoCommitBatch(s).then(function (res) {
+        if (res === 'ok') { s.batchOpen = false; step(); }
+      }).catch(unexpected);
+    }
+
+    // Anything not foreseen stops the session where it is, visibly, rather than leaving it silently half-running.
+    function unexpected(err) {
+      needAttention(s, {
+        message: 'Something unexpected stopped the import (' + ((err && err.message) || 'error') + '). Anything already saved is safe, and nothing was written by the step that failed. Retry it, or stop here.',
+        buttons: [{ label: 'Retry', primary: true, run: function () { autoRun(s); } }, stopButton(s)]
+      });
+    }
+    step();
+  }
+
+  function applyDupDecision(s, list, mode) {
+    list.forEach(function (e) {
+      if (mode === 'import') { tick(e); e.detail = e.duplicateOf + ' Added as a separate new book, as you chose.'; }
+      else { e.detail = e.duplicateOf + ' Skipped, as you chose.'; e.book = null; }
+      e.decided = true;
+    });
+  }
+
+  /* Save the batch that has just been converted. Resolves 'ok' when the loop may carry on, 'attention' when it has
+     stopped for a decision (the panel is already showing). */
+  function autoCommitBatch(s) {
+    var dups = s.entries.filter(function (e) { return e.status === S.DUPLICATE && e.batch === s.batch && e.book && !e.decided; });
+    if (dups.length) {
+      if (s.options.dup === 'ask') {
+        var spec = {
+          message: plural(dups.length, 'file') + ' in this batch match what is already in your library or earlier in this selection. Skip them, or add them as separate new books? Nothing already in your library is changed either way.',
+          items: dups.map(function (e) { return e.name + ' — ' + e.duplicateOf; }), remember: true, rememberChecked: false, buttons: []
+        };
+        [['Skip these', 'skip'], ['Add as separate new books', 'import']].forEach(function (b, i) {
+          spec.buttons.push({ label: b[0], primary: i === 0, run: function () {
+            if (spec.rememberChecked) s.options.dup = b[1];
+            applyDupDecision(s, dups, b[1]);
+            autoRun(s);
+          } });
+        });
+        needAttention(s, spec);
+        return Promise.resolve('attention');
+      }
+      applyDupDecision(s, dups, s.options.dup);
+    }
+
+    var ready = readyEntries(s);
+    function release() { s.entries.forEach(function (e) { if (e.batch === s.batch) e.book = null; }); }
+    if (!ready.length) { release(); return Promise.resolve('ok'); }
+
+    flushSave();
+    if (libraryStamp() !== s.expectedStamp) {
+      var changed = {
+        message: 'Your library has changed since this import last saved (an edit, or another import). Nothing was lost, but the recovery file made at the start no longer matches the library as it is now. Download a fresh one to continue, or stop here; what was already saved stays saved.',
+        gate: true, buttons: [{ label: 'Continue', primary: true, needsGate: true, run: function () {
+          if (needsRecovery() && libraryStamp() !== s.gate.stamp) { s.gate = { state: 'none' }; renderAttention(s, $('#auto-attention')); return; }
+          if (needsRecovery()) s.recovery = { filename: s.gate.filename, bytes: s.gate.bytes, books: s.gate.books, at: s.gate.at };
+          s.expectedStamp = libraryStamp();
+          autoRun(s);
+        } }, stopButton(s)]
+      };
+      needAttention(s, changed);
+      return Promise.resolve('attention');
+    }
+
+    var estimate = estimateLibraryBytes(db.books) + ready.reduce(function (n, e) { return n + e.chars; }, 0);
+    if (backend.name === 'legacy' && estimate > IDB_VALUE_LIMIT && !s.sizeAck) {
+      needAttention(s, {
+        message: 'After this batch the library would be about ' + Math.round(estimate / 1e6) + ' MB. Some browsers refuse to store more than about ' + Math.round(IDB_VALUE_LIMIT / 1048576) +
+          ' MiB in one piece (one Chromium build was measured to; others, including Safari on iPad, saved more). If yours refuses, the batch is not saved and nothing changes. Continue, or stop here?',
+        buttons: [{ label: 'Continue', primary: true, run: function () { s.sizeAck = true; autoRun(s); } }, stopButton(s)]
+      });
+      return Promise.resolve('attention');
+    }
+
+    if (s.options.unique) uniqueTitles(s, ready);
+    var now = Date.now();
+    var books = ready.map(function (e, i) {
+      var b = titledBook(e);
+      b.sources = [{ name: e.name, size: e.size, modified: e.modified, sha256: e.fileSha, contentSha256: e.contentSha, converter: e.converter, importedAt: now, session: s.id }];
+      b.spine = SPINE_COLORS[(db.books.length + i) % SPINE_COLORS.length];
+      return b;
+    });
+    s.saving = books.length;
+    autoShow(s);
+
+    // Write-ahead: the intent is durable before the library is touched, so any interruption can be settled afterwards.
+    return Promise.all(books.map(bookFingerprint)).then(function (fps) {
+      var batch = { n: s.batch, intentAt: now, committedAt: 0, aborted: false, items: ready.map(function (e, i) { return { entry: s.entries.indexOf(e), bookId: books[i].id, title: books[i].title, fp: fps[i] }; }) };
+      s.journalBatches.push(batch);
+      return journalSave(s).then(function () { return batch; }, function (err) {
+        s.journalBatches.pop();
+        throw { stage: 'intent', err: err };
+      });
+    }).then(function (batch) {
+      return commitBooks(function (current) { return current.concat(books); }).then(function () {
+        ready.forEach(function (e, i) { e.status = S.IMPORTED; e.bookId = books[i].id; e.importedAt = now; e.detail = 'Saved to library.'; });
+        s.saved += ready.length;
+        s.expectedStamp = libraryStamp();
+        batch.committedAt = Date.now();
+        s.saving = 0;
+        release();
+        return journalSave(s).then(function () { return 'ok'; }, function (err) {
+          // The books are in; the next step must open a new batch rather than carry on filling this one.
+          s.batchOpen = false;
+          needAttention(s, {
+            message: 'This batch was saved to your library, but the import’s progress record could not be updated (' + ((err && err.name) || 'storage error') + '). Your books are safe. Retry the record to continue.',
+            buttons: [{ label: 'Retry', primary: true, run: function () { journalSave(s).then(function () { autoRun(s); }, function () { needAttention(s, s.attention); }); } }, stopButton(s)]
+          });
+          return 'attention';
+        });
+      }, function (err) { throw { stage: 'commit', err: err, batch: batch }; });
+    }).catch(function (f) {
+      if (!f || !f.stage) throw f;
+      var err = f.err;
+      if (f.stage === 'commit') { f.batch.aborted = true; journalSave(s).catch(noop); }
+      var why = f.stage === 'intent'
+        ? 'The import’s progress record could not be written (' + ((err && err.name) || 'storage error') + '), so this batch was not saved. Nothing was changed.'
+        : err && (err.name === 'ConflictError' || err.name === 'StaleError')
+          ? 'This library was changed in another tab or window, so this batch was not saved (saving it would have overwritten that work). Nothing was changed. Close the other tab and reload this one; the import can be resumed from “Import history”.'
+          : 'This batch could not be saved (' + describeWriteError(err) + '). Nothing was changed: your library is exactly as it was.';
+      needAttention(s, { message: why, buttons: [{ label: 'Retry', primary: true, run: function () { autoRun(s); } }, stopButton(s)] });
+      return 'attention';
+    });
+  }
+
+  function finishCancel(s) {
+    s.cancelRequested = false;
+    s.running = false;
+    s.batchOpen = false;
+    s.saving = 0;
+    revertUnsaved(s);
+    s.state = 'cancelled';
+    s.note = 'Stopped before every file was done.';
+    journalSave(s).then(function () { endAuto(s); }, function () { endAuto(s); });
+  }
+
+  function finishAuto(s) {
+    s.running = false;
+    s.batchOpen = false;
+    s.state = 'finished';
+    journalSave(s).then(function () { RebelJournal.prune(RebelBatch.isFinal).catch(noop); endAuto(s); },
+      function () { s.note = 'The progress record could not be updated at the end.'; endAuto(s); });
+  }
+
+  function endAuto(s) {
+    autoModal.hidden = true;
+    $('#auto-attention').hidden = true;
+    renderLibrary();
+    showReconciliation(s);
+    refreshImportNotice();
+  }
+
+  $('#auto-pause').addEventListener('click', function () {
+    var s = importSession;
+    if (!s || !s.auto) return;
+    if (s.state === 'paused') { autoRun(s); return; }
+    if (s.state === 'running') { s.pauseRequested = true; autoShow(s); }
+  });
+  // While paused the window blocks the rest of the app. This lets the person use the library (read, edit) and come
+  // back through the notice on the library page; Resume then asks for the files again, like any interruption.
+  $('#auto-leave').addEventListener('click', function () {
+    var s = importSession;
+    if (!s || !s.auto || s.state !== 'paused') return;
+    var leave = function () { autoModal.hidden = true; endSession(s); renderLibrary(); refreshImportNotice(); };
+    journalSave(s).then(leave, leave);
+  });
+  $('#auto-cancel').addEventListener('click', function () {
+    var s = importSession;
+    if (!s || !s.auto) return;
+    if (s.running) { s.cancelRequested = true; autoShow(s); } else finishCancel(s);
+  });
+  window.addEventListener('beforeunload', function (e) {
+    if (importSession && importSession.auto && importSession.state === 'running') { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  /* ---- interrupted sessions, history, resume ---- */
+
+  function readJournal() {
+    return RebelJournal.peek().then(function (all) { return all.map(RebelBatch.cleanRecord).filter(Boolean); });
+  }
+
+  function refreshImportNotice() {
+    var box = $('#import-notice'), link = $('#btn-import-history');
+    readJournal().then(function (recs) {
+      link.hidden = !recs.length;
+      var open = recs.filter(function (r) { return !RebelBatch.isFinal(r) && !(importSession && importSession.id === r.id); });
+      box.innerHTML = '';
+      if (!open.length) { box.hidden = true; return; }
+      var r = open[0], left = r.entries.filter(isTodo).length, live = r.state === 'running' && Date.now() - r.updatedAt < HEARTBEAT_STALE_MS;
+      box.hidden = false;
+      box.appendChild(el('strong', null, r.state === 'paused' ? 'An automatic import is paused. ' : 'An automatic import did not finish. '));
+      box.appendChild(document.createTextNode(plural(r.saved, 'book') + ' saved so far, ' + left + ' of ' + plural(r.entries.length, 'file') + ' still to do. What was saved is safe.' +
+        (live ? ' It was active a moment ago and may still be running in another tab or window: resume only if it is not.' : '')));
+      box.appendChild(document.createElement('br'));
+      [[live ? 'Resume anyway…' : 'Resume…', function () { startResume(r); }, true], ['Roll back…', function () { openRollback(r); }, false],
+        ['Dismiss', function () { r.state = 'cancelled'; r.note = 'Dismissed from the library page.'; RebelJournal.put(RebelBatch.cleanRecord(r)).then(refreshImportNotice, noop); }, false]].forEach(function (b) {
+        var btn = el('button', 'btn btn-small' + (b[2] ? ' btn-primary' : ''), b[0]);
+        btn.type = 'button';
+        btn.addEventListener('click', b[1]);
+        box.appendChild(btn);
+      });
+    }, function () { box.hidden = true; link.hidden = true; });
+  }
+
+  var STATE_WORDS = { finished: 'finished', cancelled: 'stopped', rolledback: 'rolled back', running: 'interrupted', paused: 'interrupted' };
+
+  function recordSession(r) {
+    return { id: r.id, startedAt: r.startedAt, batch: r.batchCount, entries: r.entries, options: r.options, state: r.state, recovery: r.recovery, auto: true };
+  }
+
+  function openHistory() {
+    resetImportChrome();
+    pendingImport = { history: true, recovery: { state: 'none' }, rows: [] };
+    importBody.innerHTML = '';
+    setImportStatus('');
+    importBusy = false;
+    importCancel.disabled = false;
+    importCancel.textContent = 'Close';
+    importApply.hidden = true;
+    $('#import-title').textContent = 'Import history';
+    importBody.appendChild(el('p', 'compare-note', 'Automatic imports made in this browser. Each record holds file names, fingerprints and the ids of the books it added, never any writing. Rolling back removes only books an import added, and only while they are unchanged.'));
+    var holder = el('div');
+    importBody.appendChild(holder);
+    importModal.hidden = false;
+    importBody.scrollTop = 0;
+    readJournal().then(function (recs) {
+      if (!recs.length) { holder.appendChild(el('p', null, 'No automatic imports yet.')); return; }
+      recs.forEach(function (r) {
+        var row = el('div', 'hist-row'), live = importSession && importSession.id === r.id;
+        row.appendChild(el('strong', null, new Date(r.startedAt).toLocaleString() + ' · ' + plural(r.entries.length, 'file')));
+        row.appendChild(el('div', 'compare-sub', plural(r.saved, 'book') + ' saved · ' + (live ? 'in progress' : STATE_WORDS[r.state] || r.state) +
+          (r.note ? ' · ' + r.note : '') + (r.recovery ? ' · recovery file ' + r.recovery.filename : '')));
+        function act(label, fn) { var b = el('button', 'btn btn-small', label); b.type = 'button'; b.addEventListener('click', fn); row.appendChild(b); }
+        if (!live) {
+          if (!RebelBatch.isFinal(r) && r.entries.some(isTodo)) act('Resume…', function () { startResume(r); });
+          if (r.batches.some(function (b) { return b.items.length; }) && r.state !== 'rolledback') act('Roll back…', function () { openRollback(r); });
+          act('Download report (CSV)', function () { download('rebel-archives-import-manifest-' + todayKey() + '.csv', 'text/csv', RebelBatch.manifestCSV(recordSession(r))); });
+          act('Delete record', function () { RebelJournal.remove(r.id).then(function () { openHistory(); refreshImportNotice(); }, noop); });
+        }
+        holder.appendChild(row);
+      });
+    }, function () { holder.appendChild(el('p', 'compare-warning', 'The history could not be read in this browser.')); });
+  }
+  $('#btn-import-history').addEventListener('click', openHistory);
+
+  function entryFromRecord(re) {
+    return {
+      file: null, name: re.name, size: re.size, modified: re.modified, kind: re.kind, status: re.status, detail: re.detail, title: re.title, proposedTitle: re.proposedTitle,
+      chapters: re.chapters, words: re.words, chars: 0, fileSha: re.fileSha, contentSha: re.contentSha, duplicateOf: re.duplicateOf, notes: [], carried: null, batch: re.batch,
+      bookId: re.bookId, importedAt: re.importedAt, book: null, forced: false, decided: false, readFailed: false, converter: re.converter, rolledBack: re.rolledBack
+    };
+  }
+
+  function startResume(rec) {
+    resetImportChrome();
+    var p = pendingImport = { resume: true, rec: rec, files: null, match: null, recovery: { state: 'none' }, rows: [] };
+    importBody.innerHTML = '';
+    setImportStatus('');
+    importBusy = false;
+    importCancel.disabled = false;
+    $('#import-title').textContent = 'Resume import';
+    var todo = rec.entries.filter(isTodo).length;
+    importBody.appendChild(el('p', 'compare-note', plural(rec.saved, 'book') + ' of this import were saved and stay saved. ' + plural(todo, 'file') +
+      ' still need to be read. A browser cannot keep your chosen files across a reload, so choose the same files again (the whole selection is fine). Files already saved are recognised and not imported again.'));
+    var pick = el('button', 'btn btn-primary', 'Choose the files again…');
+    pick.type = 'button';
+    pick.addEventListener('click', function () { $('#resume-file').click(); });
+    importBody.appendChild(pick);
+    p.matchBox = el('p', 'compare-sub');
+    importBody.appendChild(p.matchBox);
+    p.recoveryBox = el('div', 'import-section');
+    importBody.appendChild(p.recoveryBox);
+    p.preview = el('div');
+    importModal.hidden = false;
+    importBody.scrollTop = 0;
+    refreshImport();
+  }
+
+  $('#resume-file').addEventListener('change', function () {
+    var p = pendingImport, picked = Array.prototype.slice.call(this.files || []);
+    this.value = '';
+    if (!p || !p.resume || !picked.length) return;
+    p.files = picked.sort(naturalByName);
+    p.match = RebelBatch.matchFiles(p.rec.entries, p.files.map(function (f) { return { name: f.name, size: f.size }; }));
+    refreshImport();
+  });
+
+  function refreshResume(p) {
+    var todoMissing = p.match ? p.match.missing.filter(function (i) { return isTodo(p.rec.entries[i]); }).length : 0;
+    p.matchBox.textContent = !p.match ? '' : plural(p.files.length, 'file') + ' chosen. ' +
+      (p.rec.entries.filter(isTodo).length - todoMissing) + ' of the files still to do were found' + (todoMissing ? ', ' + todoMissing + ' were not (they stay waiting)' : '') +
+      (p.match.extra.length ? '; ' + plural(p.match.extra.length, 'file') + ' not part of this import will be added to it' : '') + '.';
+    renderRecoveryInto(p.recoveryBox, p.recovery, { download: downloadRecovery, changed: function () { importApply.disabled = !canApplyImport(); } });
+    importApply.hidden = false;
+    importApply.className = 'btn btn-primary';
+    importApply.textContent = 'Resume import';
+    importApply.disabled = !canApplyImport();
+  }
+
+  function applyResume(p) {
+    var rec = p.rec, present = idsPresent(), settled = RebelBatch.settleBatches(rec, present);
+    if (settled.some(function (x) { return x.outcome === 'partial'; })) {
+      setImportStatus('The import’s record and the library disagree about batch ' + settled.filter(function (x) { return x.outcome === 'partial'; })[0].n + ', which should not be possible. Nothing was changed. Use “Roll back” in Import history, or keep what is there.', true);
+      return;
+    }
+    if (needsRecovery() && libraryStamp() !== p.recovery.stamp) {
+      p.recovery = { state: 'none' };
+      setImportStatus('Your library changed after the recovery file was made. Download a fresh one.', true);
+      refreshImport();
+      return;
+    }
+    flushSave();
+    var entries = rec.entries.map(entryFromRecord), journalBatches = JSON.parse(JSON.stringify(rec.batches));
+    // A batch whose commit mark is missing is settled from the library: its books are there, or they are not.
+    settled.forEach(function (x) {
+      journalBatches.forEach(function (b) {
+        if (b.n !== x.n || b.committedAt || b.aborted) return;
+        if (x.outcome === 'committed') {
+          b.committedAt = b.intentAt;
+          b.items.forEach(function (i) { var e = entries[i.entry]; if (e) { e.status = S.IMPORTED; e.bookId = i.bookId; e.importedAt = b.intentAt; e.detail = 'Saved to library.'; } });
+        } else b.aborted = true;
+      });
+    });
+    entries.forEach(function (e) {
+      if (isTodo(e)) { e.status = S.PENDING; e.detail = 'Not chosen again: choose this file to import it.'; e.title = ''; e.proposedTitle = ''; e.fileSha = ''; e.contentSha = ''; }
+    });
+    var m = p.match;
+    Object.keys(m.byEntry).forEach(function (i) {
+      var e = entries[i];
+      e.file = p.files[m.byEntry[i]];
+      if (e.status === S.PENDING) e.detail = '';
+    });
+    m.extra.forEach(function (fi) { var e = newEntry(p.files[fi]); entries.push(e); });
+    var s = importSession = {
+      id: rec.id, startedAt: rec.startedAt, batch: rec.batchCount, saved: 0, held: 0, budget: 0, cursor: 0, auto: true, state: 'running',
+      options: { naming: rec.options.naming, unique: rec.options.unique, dup: rec.options.dup }, journalBatches: journalBatches, batchOpen: false, readFails: 0, entries: entries,
+      recovery: needsRecovery() ? { filename: p.recovery.filename, bytes: p.recovery.bytes, books: p.recovery.books, at: p.recovery.at } : rec.recovery,
+      expectedStamp: libraryStamp(), note: ''
+    };
+    s.saved = entries.filter(function (e) { return e.status === S.IMPORTED; }).length;
+    importBusy = true;
+    importApply.disabled = true;
+    setImportStatus('Resuming…');
+    journalSave(s).then(function () { importBusy = false; closeImportDialog(); autoRun(s); }, function (err) {
+      importBusy = false;
+      importSession = null;
+      setImportStatus('The progress record could not be updated (' + ((err && err.name) || 'storage error') + '), so nothing was resumed.', true);
+      importApply.disabled = !canApplyImport();
+    });
+  }
+
+  /* ---- rollback ---- */
+
+  function rollbackPlanFor(rec) {
+    var want = {}, byId = {}, fp = {};
+    rec.batches.forEach(function (b) { b.items.forEach(function (i) { want[i.bookId] = true; }); });
+    db.books.forEach(function (b) { if (want[b.id]) byId[b.id] = b; });
+    // One book at a time, so memory holds a book and its text, not all of them.
+    return Object.keys(byId).reduce(function (chain, id) {
+      return chain.then(function () { return bookFingerprint(byId[id]).then(function (h) { fp[id] = h; }); });
+    }, Promise.resolve()).then(function () { return RebelBatch.rollbackPlan(rec, idsPresent(), fp); });
+  }
+
+  function openRollback(rec) {
+    resetImportChrome();
+    var p = pendingImport = { rollback: true, rec: rec, plan: null, recovery: { state: 'none' }, stamp: libraryStamp(), rows: [] };
+    importBody.innerHTML = '';
+    setImportStatus('');
+    importBusy = false;
+    importCancel.disabled = false;
+    $('#import-title').textContent = 'Roll back this import';
+    importBody.appendChild(el('p', 'compare-note', 'Checking which of the books this import added are still exactly as they were saved…'));
+    importApply.className = 'btn btn-danger-solid';
+    importApply.textContent = 'Remove books';
+    importApply.disabled = true;
+    importModal.hidden = false;
+    importBody.scrollTop = 0;
+    rollbackPlanFor(rec).then(function (plan) {
+      if (pendingImport !== p) return;
+      p.plan = plan;
+      importBody.innerHTML = '';
+      importBody.appendChild(el('p', 'compare-note', 'Rolling back removes only books this import added, and only those still exactly as they were saved. Every other book, and any book you have edited since, is left alone.'));
+      function group(title, list, why) {
+        if (!list.length) return;
+        var box = section(title);
+        var ul = el('ul', 'import-titles');
+        list.slice(0, 30).forEach(function (x) { ul.appendChild(el('li', null, (x.title || 'Untitled') + (why ? ' — ' + (x.reason || why) : ''))); });
+        box.appendChild(ul);
+        if (list.length > 30) box.appendChild(el('div', 'compare-sub', '…and ' + (list.length - 30) + ' more'));
+      }
+      group(plural(plan.remove.length, 'book') + ' will be removed', plan.remove);
+      group(plural(plan.keep.length, 'book') + ' will be kept', plan.keep, 'edited');
+      group(plural(plan.missing.length, 'book') + ' not in the library (deleted since, or never saved)', plan.missing);
+      if (!plan.remove.length) importBody.appendChild(el('p', null, 'Nothing can be rolled back.'));
+      p.recoveryBox = el('div', 'import-section');
+      importBody.appendChild(p.recoveryBox);
+      refreshImport();
+    }, function (err) { importBody.innerHTML = ''; importBody.appendChild(el('p', 'compare-warning', 'The books could not be checked (' + ((err && err.message) || 'error') + '). Nothing was changed.')); });
+  }
+
+  function refreshRollback(p) {
+    if (!p.plan) return;
+    if (p.plan.remove.length) renderRecoveryInto(p.recoveryBox, p.recovery, { download: downloadRecovery, changed: function () { importApply.disabled = !canApplyImport(); } });
+    importApply.hidden = false;
+    importApply.className = 'btn btn-danger-solid';
+    importApply.textContent = 'Remove ' + plural(p.plan.remove.length, 'book');
+    importApply.disabled = !canApplyImport();
+  }
+
+  function applyRollback(p) {
+    var plan = p.plan, rec = p.rec;
+    if (libraryStamp() !== p.stamp) { setImportStatus('Your library changed while this window was open. Close it and open the roll back again, so the list matches what is here now.', true); return; }
+    if (needsRecovery() && libraryStamp() !== p.recovery.stamp) { p.recovery = { state: 'none' }; setImportStatus('Download a fresh recovery file first.', true); refreshImport(); return; }
+    var ids = {};
+    plan.remove.forEach(function (x) { ids[x.id] = true; });
+    flushSave();
+    importBusy = true;
+    importApply.disabled = true;
+    importCancel.disabled = true;
+    setImportStatus('Removing…');
+    commitBooks(function (current) {
+      var next = current.filter(function (b) { return !ids[b.id]; });
+      if (current.length - next.length !== plan.remove.length) throw new Error('the library no longer matches the plan');
+      return next;
+    }).then(function () {
+      importBusy = false;
+      var removed = {};
+      plan.remove.forEach(function (x) { removed[x.id] = true; });
+      rec.batches.forEach(function (b) { b.items.forEach(function (i) { if (removed[i.bookId] && rec.entries[i.entry]) rec.entries[i.entry].rolledBack = true; }); });
+      rec.state = 'rolledback';
+      rec.note = 'Rolled back: ' + plural(plan.remove.length, 'book') + ' removed, ' + plan.keep.length + ' kept.';
+      renderLibrary();
+      return RebelJournal.put(RebelBatch.cleanRecord(rec)).then(noop, noop).then(function () {
+        refreshImportNotice();
+        importBody.innerHTML = '';
+        importBody.appendChild(el('p', 'compare-note', plural(plan.remove.length, 'book') + ' removed. ' + (plan.keep.length ? plural(plan.keep.length, 'book') + ' kept because you have edited ' + (plan.keep.length === 1 ? 'it' : 'them') + ' since: ' + plan.keep.slice(0, 10).map(function (x) { return x.title; }).join(', ') + '. ' : '') + 'Nothing else in your library was touched. The recovery file you saved can bring everything back as it was.'));
+        importApply.hidden = true;
+        importCancel.disabled = false;
+        importCancel.textContent = 'Close';
+        setImportStatus('');
+      });
+    }, function (err) {
+      importBusy = false;
+      importCancel.disabled = false;
+      setImportStatus('The roll back could not be saved (' + describeWriteError(err) + '). Nothing was changed: your library is exactly as it was.', true);
+      importApply.disabled = !canApplyImport();
+    });
   }
 
   /* Fingerprint a file and the book made from it, attach the source record, and resolve to a sentence when the
@@ -2987,8 +3766,12 @@
   function canApplyImport() {
     var p = pendingImport;
     if (!p || importBusy) return false;
+    if (p.history) return false;
+    if (p.setup) return p.mode === 'manual' || (p.journalOK === true && (!needsRecovery() || p.recovery.state === 'confirmed'));
+    if (p.resume) return !!p.files && (!needsRecovery() || p.recovery.state === 'confirmed');
+    if (p.rollback) return !!p.plan && p.plan.remove.length > 0 && (!needsRecovery() || p.recovery.state === 'confirmed');
     if (p.session) {
-      if (p.reconciliation) return false;
+      if (p.reconciliation) return !!p.rollbackable;
       if (!readyEntries(p.session).length) return true;   // skip this batch, or finish
       return !needsRecovery() || p.recovery.state === 'confirmed';
     }
@@ -3018,6 +3801,9 @@
   function refreshImport() {
     var p = pendingImport;
     if (!p) return;
+    if (p.setup) { refreshSetup(p); return; }
+    if (p.resume) { refreshResume(p); return; }
+    if (p.rollback) { refreshRollback(p); return; }
     if (p.session) { refreshSession(p); return; }
     p.listBox.hidden = p.mode !== 'selected';
     p.mergeBox.hidden = p.mode !== 'merge';
@@ -3054,9 +3840,9 @@
     else importApply.textContent = chosenImportBooks().length > 1 ? 'Import ' + chosenImportBooks().length + ' books' : 'Import book';
   }
 
-  function renderRecovery() {
-    var p = pendingImport;
-    var box = p.recoveryBox;
+  /* The recovery gate, usable by any screen that is about to write: r is its state object ({state: none | started |
+     confirmed, filename, bytes, stamp}). hooks.download starts a download; hooks.changed runs when the box is ticked. */
+  function renderRecoveryInto(box, r, hooks) {
     box.innerHTML = '';
     box.appendChild(el('h3', 'compare-group-title', 'Recovery file'));
 
@@ -3064,14 +3850,13 @@
       box.appendChild(el('p', 'compare-sub', 'This library is empty, so there is nothing to back up first.'));
       return;
     }
-    var r = p.recovery;
     box.appendChild(el('p', 'compare-sub',
       'Before anything is written, save a full copy of this library. It is the same file "Backup all" makes.'));
 
     var row = el('div', 'import-recovery-row');
     var dl = el('button', 'btn' + (r.state === 'none' ? ' btn-primary' : ''), r.state === 'none' ? 'Download recovery file' : 'Download again');
     dl.type = 'button';
-    dl.addEventListener('click', downloadRecovery);
+    dl.addEventListener('click', hooks.download);
     row.appendChild(dl);
     box.appendChild(row);
 
@@ -3089,29 +3874,40 @@
     cb.checked = r.state === 'confirmed';
     cb.addEventListener('change', function () {
       r.state = cb.checked ? 'confirmed' : 'started';
-      importApply.disabled = !canApplyImport();
+      hooks.changed();
     });
     label.appendChild(cb);
     label.appendChild(document.createTextNode(' I have checked that ' + r.filename + ' is saved on this device'));
     box.appendChild(label);
   }
 
-  function downloadRecovery() {
-    var p = pendingImport;
-    if (!p || importBusy) return;
+  /* Build and download the recovery file, recording what was done in r. Returns false (and says why) if it cannot be made. */
+  function takeRecovery(r, say) {
     var file;
     try {
       file = buildRecoveryFile();
     } catch (e) {
-      p.recovery.state = 'none';
-      setImportStatus('The recovery file could not be created (' + e.message + '), so the import is blocked. Nothing was changed.', true);
-      refreshImport();
-      return;
+      r.state = 'none';
+      say('The recovery file could not be created (' + e.message + '), so nothing can be written. Nothing was changed.', true);
+      return false;
     }
     var name = 'rebel-archives-recovery-' + todayKey() + '.json';
     download(name, 'application/json', file.text);
-    p.recovery = { state: 'started', filename: name, bytes: file.bytes, stamp: libraryStamp() };
-    setImportStatus('');
+    r.state = 'started'; r.filename = name; r.bytes = file.bytes; r.stamp = libraryStamp(); r.books = db.books.length; r.at = Date.now();
+    say('');
+    return true;
+  }
+
+  function renderRecovery() {
+    var p = pendingImport;
+    renderRecoveryInto(p.recoveryBox, p.recovery, { download: downloadRecovery, changed: function () { importApply.disabled = !canApplyImport(); } });
+  }
+
+  function downloadRecovery() {
+    var p = pendingImport;
+    if (!p || importBusy) return;
+    if (!p.recovery || p.recovery.state === undefined) p.recovery = { state: 'none' };
+    takeRecovery(p.recovery, setImportStatus);
     refreshImport();
   }
 
@@ -3564,7 +4360,14 @@
   function applyImport() {
     var p = pendingImport;
     if (!p || importBusy || !canApplyImport()) return;
-    if (p.session) { applySession(p); return; }
+    if (p.setup) { applySetup(p); return; }
+    if (p.resume) { applyResume(p); return; }
+    if (p.rollback) { applyRollback(p); return; }
+    if (p.session) {
+      if (p.reconciliation) { var rec = RebelBatch.journalRecord(p.session); endSession(p.session); openRollback(rec); return; }
+      applySession(p);
+      return;
+    }
 
     if (needsRecovery()) {
       if (libraryStamp() !== p.recovery.stamp) {
@@ -3622,6 +4425,7 @@
   function cancelImport() {
     var p = pendingImport;
     if (importBusy) return;
+    if (p && p.setup) { endSession(p.session); closeImportDialog(); return; }
     if (p && p.session && !p.reconciliation) {
       var s = p.session;
       closeImportDialog();
@@ -4044,5 +4848,6 @@
     applyTheme();
     route();
     afterStorageChosen();
+    refreshImportNotice();
   });
 })();

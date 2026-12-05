@@ -39,12 +39,15 @@
   </header>
   <main class="library-main">
     <div id="storage-notice" class="storage-notice" role="status" hidden></div>
-    <p class="library-tagline">Your manuscripts, stored privately in this browser.</p>
+    <div id="import-notice" class="import-notice" role="status" hidden></div>
+    <p class="library-tagline">Your manuscripts, stored privately in this browser.
+      <button id="btn-import-history" class="link-btn" type="button" hidden title="Past and interrupted imports: resume, report, or roll back">Import history</button></p>
     <div id="book-grid" class="book-grid"></div>
   </main>
   <!-- No accept filter: iOS greys out .json files when one is set. -->
   <input type="file" id="import-file" hidden multiple>
   <input type="file" id="compare-file" hidden>
+  <input type="file" id="resume-file" hidden multiple>
 </div>
 
 <!-- ========== EDITOR VIEW ========== -->
@@ -202,6 +205,25 @@
   </div>
 </div>
 
+<!-- ========== AUTOMATIC IMPORT ========== -->
+<div id="auto-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="auto-title">
+    <h2 class="modal-title" id="auto-title">Automatic import</h2>
+    <div id="auto-bar" class="goal-bar" role="progressbar" aria-valuemin="0" aria-valuenow="0" aria-label="Files done"><div id="auto-fill" class="goal-fill"></div></div>
+    <p id="auto-state" class="auto-state" role="status" aria-live="polite"></p>
+    <p id="auto-file" class="progress-file"></p>
+    <p id="auto-counts" class="compare-sub"></p>
+    <div id="auto-attention" class="auto-attention" hidden></div>
+    <p class="compare-sub">Everything stays on this device. Each batch is saved on its own, so anything already saved stays saved if you pause, cancel or close this window. Your original files are never changed.</p>
+    <div class="modal-actions">
+      <span class="modal-spacer"></span>
+      <button id="auto-leave" class="btn" type="button" hidden>Close, continue later</button>
+      <button id="auto-cancel" class="btn" type="button">Cancel</button>
+      <button id="auto-pause" class="btn btn-primary" type="button">Pause</button>
+    </div>
+  </div>
+</div>
+
 <!-- ========== WORD IMPORT PROGRESS ========== -->
 <div id="progress-modal" class="modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="progress-title">
@@ -237,6 +259,7 @@
 <script src="js/merge.js"></script>
 <script src="js/docx.js"></script>
 <script src="js/batch.js"></script>
+<script src="js/journal.js"></script>
 <script src="js/store.js"></script>
 <script src="js/storage-v2.js"></script>
 <script src="js/diag.js"></script>

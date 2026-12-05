@@ -61,6 +61,18 @@ async function start(options) {
       await t.page.waitForTimeout(50);
     }
   };
+  // Two or more documents open "How to import" first. These choose the manual, batch-by-batch review, as the earlier suites expect.
+  t.startManual = async () => {
+    await t.page.waitForFunction(() => !document.querySelector('#import-modal').hidden);
+    if (!/How to import/.test(await t.page.locator('#import-title').innerText())) return false;
+    await t.page.check('input[name=setup-mode][value=manual]');
+    await t.page.click('#import-apply');
+    return true;
+  };
+  t.setupManual = async () => {
+    if (!(await t.startManual())) return;
+    await t.page.waitForFunction(() => !/How to import/.test(document.querySelector('#import-title').textContent) && document.querySelector('#progress-modal').hidden && !document.querySelector('#import-modal').hidden, null, { timeout: 120000 });
+  };
   t.mode = value => t.page.check('input[name=import-mode][value=' + value + ']');
   t.recover = async () => {
     const [dl] = await Promise.all([t.page.waitForEvent('download'), t.page.click('text=Download recovery file')]);

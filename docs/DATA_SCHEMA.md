@@ -221,3 +221,14 @@ store and is explicitly deferred until a real device test shows it is needed.
 - **Size ceiling.** The library is one IndexedDB value. One Chromium 158 build
   refuses more than 133,169,152 bytes of it; other browsers saved 170 MB. See
   [D-014](DECISIONS.md).
+
+## The import journal is not library data (D-023)
+
+Automatic import keeps a progress record in a **separate** IndexedDB database,
+`rebelArchivesImports` (store `sessions`, key `id`), written by `js/journal.js`. It adds **no field to
+the library, to a book or to a backup**, is never part of "Backup all", and a restore never reads it.
+A record holds file names, sizes, statuses, the ids and titles of books the session added, one
+SHA-256 fingerprint per book (title, author, cover, note placement and chapter titles and text) and the
+batch intent / commit marks. It holds **no chapter text**. Losing it loses the ability to resume or roll
+back an import, never any book. The only library-side trace of an import is the existing `sources` field
+on each book (D-022).

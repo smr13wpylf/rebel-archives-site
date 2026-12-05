@@ -109,4 +109,46 @@ ok('a file name that would run as a formula is neutralised', /,"'=HYPERLINK/.tes
 ok('no cell in the file starts with = + - @ unquoted', rows.slice(1).every(line => !/(^|,)[=+@]/.test(line.replace(/"[^"]*"/g, '""'))));
 check('csvCell of numbers and empties', [B.csvCell(5), B.csvCell(''), B.csvCell(undefined)], ['5', '', '']);
 
+section('the session journal: what is written, and what is rebuilt on reading');
+const sess = { id: 'S1', startedAt: 1700000000000, state: 'running', options: { naming: 'filename', unique: false, dup: 'ask' }, recovery: { filename: 'rec.json', bytes: 99, books: 4, at: 5 },
+  saved: 2, batch: 1, entries: [{ name: 'a.docx', size: 5, kind: 'word', status: 'imported', title: 'A', fileSha: H, bookId: 'bk1', manuscript: 'SECRET TEXT', file: {} }, { name: 'b.md', size: 6, kind: 'text', status: 'weird' }],
+  journalBatches: [{ n: 1, intentAt: 9, items: [{ entry: 0, bookId: 'bk1', title: 'A', fp: H, text: 'SECRET' }, { entry: 1, bookId: '', title: 'x' }] }] };
+const rec = B.journalRecord(sess, 77);
+ok('only the named fields are written: no file, no text', !/SECRET|manuscript/.test(JSON.stringify(rec)) && rec.entries[0].file === undefined);
+check('options, state and counts', [rec.state, rec.options.naming, rec.options.unique, rec.options.dup, rec.saved, rec.batchCount, rec.updatedAt], ['running', 'filename', false, 'ask', 2, 1, 77]);
+check('an unknown status is read back as pending, never as saved', rec.entries[1].status, 'pending');
+check('an item without a book id is dropped', rec.batches[0].items.length, 1);
+const back = B.cleanRecord(JSON.parse(JSON.stringify(rec)));
+check('a record survives storage unchanged', JSON.stringify(back), JSON.stringify(rec));
+check('junk is refused, not guessed at', [B.cleanRecord(null), B.cleanRecord({ id: 'x' }), B.cleanRecord({ entries: [] }), B.cleanRecord('s')], [null, null, null, null]);
+ok('a hostile record is rebuilt', (r => r && r.entries[0].name.length === 500 && r.state === 'paused' && r.entries[0].fileSha === '')(B.cleanRecord({ id: 'z', state: '<script>', entries: [{ name: 'n'.repeat(900), fileSha: 'nothex' }] })));
+check('final states', [B.isFinal({ state: 'finished' }), B.isFinal({ state: 'cancelled' }), B.isFinal({ state: 'rolledback' }), B.isFinal({ state: 'running' }), B.isFinal({ state: 'paused' })], [true, true, true, false, false]);
+
+section('book fingerprint: any edit changes it, bookkeeping does not');
+const bk = (o) => Object.assign({ id: 'i', title: 'T', author: '', notePlacement: 'foot', updatedAt: 1, lastTotalWords: 3, chapters: [{ id: 'c', title: 'One', content: '<p>x</p>' }] }, o);
+const f0 = B.bookFingerprintText(bk({}));
+check('ids, times, word counts and spine are ignored', B.bookFingerprintText(bk({ id: 'other', updatedAt: 99, lastTotalWords: 7, spine: '#fff', chapters: [{ id: 'zz', title: 'One', content: '<p>x</p>' }] })), f0);
+ok('title, author, cover, note placement, chapter text, chapter title and chapter count each change it',
+  [bk({ title: 'U' }), bk({ author: 'a' }), bk({ cover: 'data:x' }), bk({ notePlacement: 'end' }), bk({ chapters: [{ title: 'One', content: '<p>y</p>' }] }), bk({ chapters: [{ title: 'Uno', content: '<p>x</p>' }] }),
+    bk({ chapters: [{ title: 'One', content: '<p>x</p>' }, { title: '', content: '' }] })].every(b => B.bookFingerprintText(b) !== f0));
+
+section('settling a batch whose commit mark is missing');
+const jr = { batches: [{ n: 1, committedAt: 5, items: [{ bookId: 'a' }] }, { n: 2, items: [{ bookId: 'b' }, { bookId: 'c' }] }, { n: 3, items: [{ bookId: 'd' }] }, { n: 4, items: [{ bookId: 'e' }, { bookId: 'f' }] }, { n: 5, aborted: true, items: [{ bookId: 'g' }] }] };
+check('present = committed, absent = not committed, mixed = flagged; marked and aborted batches are left alone',
+  B.settleBatches(jr, { b: true, c: true, e: true }), [{ n: 2, outcome: 'committed' }, { n: 3, outcome: 'notCommitted' }, { n: 4, outcome: 'partial' }]);
+
+section('rollback plan: only this session’s books, only if unchanged');
+const rb = { batches: [{ n: 1, committedAt: 1, items: [{ bookId: 'a', title: 'A', fp: 'F1' }, { bookId: 'b', title: 'B', fp: 'F2' }, { bookId: 'c', title: 'C', fp: 'F3' }, { bookId: 'n', title: 'N', fp: '' }] }, { n: 2, items: [{ bookId: 'a', title: 'A', fp: 'F1' }, { bookId: 'd', title: 'D', fp: 'F4' }] }] };
+const plan = B.rollbackPlan(rb, { a: true, b: true, n: true, zzz: true }, { a: 'F1', b: 'CHANGED', n: 'whatever', zzz: 'F9' });
+check('unchanged is removed', plan.remove.map(x => x.id), ['a']);
+check('edited, or with no record of its state, is kept with a reason', plan.keep.map(x => x.id + ':' + /edited|no record/.exec(x.reason)[0]), ['b:edited', 'n:no record']);
+check('absent is reported, a book of someone else’s is never touched', [plan.missing.map(x => x.id), [...plan.remove, ...plan.keep, ...plan.missing].some(x => x.id === 'zzz')], [['c', 'd'], false]);
+check('a book named twice is planned once', [...plan.remove, ...plan.keep, ...plan.missing].filter(x => x.id === 'a').length, 1);
+
+section('choosing the files again to resume');
+const ents = [{ name: 'a.docx', size: 1 }, { name: 'b.docx', size: 2 }, { name: 'b.docx', size: 2 }, { name: 'c.md', size: 3 }];
+const mf = B.matchFiles(ents, [{ name: 'b.docx', size: 2 }, { name: 'a.docx', size: 1 }, { name: 'new.md', size: 9 }, { name: 'c.md', size: 4 }]);
+check('paired by name and size, each file once', [mf.byEntry[0], mf.byEntry[1], mf.byEntry[2], mf.byEntry[3]], [1, 0, undefined, undefined]);
+check('entries with no file, and files with no entry', [mf.missing, mf.extra], [[2, 3], [2, 3]]);
+
 setTimeout(() => { console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }, 50);

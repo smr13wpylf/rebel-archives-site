@@ -19,7 +19,7 @@ separate-record storage (S1, **off by default**, `?storage=v2`), device-testing 
 **The footnote/caret bug is fixed for a collapsed caret on the iPad (repair 2, Run 3);
 selected-word insertion and the other editor checks are still to confirm there.**
 `node tests/run-all.js` (see CLAUDE.md for the
-Playwright path) passes **18 suites** (Chromium only); `--scale` adds the 156 MB suites.
+Playwright path) passes **21 suites** (Chromium only); `--scale` adds the 156 MB suites.
 
 **Hard gates, do not cross without the owner:**
 - **S2** (migrating an existing library to the new storage): needs explicit approval *and*
@@ -88,6 +88,28 @@ manuscript text), and a **closing summary** accounts for every file selected. PN
 recognised and left alone (cover / image-collection proposal in D-022; PDF and EPUB are on the roadmap).
 Chromium only: 52 + ~80 + the rewritten bulk and Word suites; **not yet tried on the iPad**
 ([§J](DEVICE_TESTING.md#j-the-file-list-and-batches-on-the-ipad)).
+
+**Automatic bulk import** ([D-023](DECISIONS.md)). With two or more files the app asks **once** how to
+import. *Automatic* (the default): choose naming (the document's title or the file name; a file-name
+suffix when titles repeat), what to do with duplicates (skip, add as separate books, or ask, with "do the
+same for the rest"), download and confirm **one** recovery file, and the session reads and saves every
+batch itself within the same memory budget, each batch its own atomic write. A progress panel offers
+**Pause / Resume / Cancel**, and **Close, continue later** while paused. It stops by itself only for a
+genuine problem or decision: a batch that could not be saved (nothing changed, Retry), the library
+changed outside the import (a fresh recovery file is asked for), a duplicate under "ask", many unreadable
+files in a row, a size warning on the original storage. A **journal** in a separate IndexedDB database
+(`rebelArchivesImports`, no manuscript text) records an intent before each batch is written and a commit
+mark after, so an interrupted session shows a notice and **Resume** (choose the files again; matched by
+name and size) settles any half-recorded batch by the book ids actually present and cannot import a file
+twice; the fingerprints in `sources` are a second defence. **Roll back** (from the closing report, the
+notice or *Import history*) previews, needs a fresh recovery file, and removes only the books this
+session added **that are still exactly as imported**; edited books are kept and listed. *Review each
+batch* (the earlier flow) is unchanged and remains an option. Chromium only: 93 checks in
+`auto-import.browser.js`, a 110 MB library + 122 MB of files in `auto-import-scale.browser.js`
+(`--scale`), 69 in `batch.test.js`; **not tried on the iPad**
+([§K](DEVICE_TESTING.md#k-automatic-import-on-the-ipad)). Known limits: the original storage does not
+detect a second tab (v2 does); the recovery file is valid only while the library changes through this
+session (hence the per-batch check); a resume needs the files chosen again.
 
 **Phase 2.2b — merge and restore.** `js/merge.js` plus modes in the same dialog.
 

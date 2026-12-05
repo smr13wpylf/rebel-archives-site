@@ -18,7 +18,7 @@ const FILES = {
 };
 const write = (dir, name, content) => { const f = path.join(dir, name); fs.writeFileSync(f, content); return f; };
 const pick = (t, names) => { t._seen = t.dialogs.length; return t.page.setInputFiles('#import-file', names.map(n => write(t.dir, n, FILES[n] !== undefined ? FILES[n] : 'Body of ' + n + '\n'))); };
-const waitDialog = async t => { for (let i = 0; i < 100; i++) { if (await t.modalOpen() || t.dialogs.length > (t._seen || 0)) return; await t.page.waitForTimeout(50); } };
+const waitDialog = async t => { for (let i = 0; i < 100; i++) { if (await t.modalOpen() || t.dialogs.length > (t._seen || 0)) break; await t.page.waitForTimeout(50); } if (await t.modalOpen()) await t.setupManual(); };
 
 (async () => {
   const t = await H.start(), page = t.page;

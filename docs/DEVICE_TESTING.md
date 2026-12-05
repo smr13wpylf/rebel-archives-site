@@ -260,6 +260,29 @@ memory holds, and whether the layout is usable. **Use the test address and not y
 
 Report: iPad model and iOS, how many files, batches, total time, any file that failed and the message.
 
+## K. Automatic import on the iPad
+
+Chromium tested all of this (D-023). The iPad can show what the container cannot: whether the chosen
+`File` handles stay readable over many unattended batches, what happens when Safari suspends or reloads
+the tab mid-run, and whether memory holds. **Use the test address and not your real library.**
+
+1. **Choose 40-60 documents.** **Expected:** a "How to import" question. Leave *Automatic* selected; pick
+   naming and duplicate choices. Download and confirm the recovery file, then start.
+2. **Let it run.** **Expected:** a progress panel, batches saved by themselves, **no further prompts or
+   downloads**. If it stops saying files "could not be read", note after how many files: that is the
+   result I need.
+3. **Pause, then Resume.** Then Pause and **Close, continue later**; use the library; open the notice on
+   the library page and **Resume** (choose the same files again).
+4. **Kill it:** start another selection, and while it runs switch to another app for a minute, or close
+   the tab. Reopen. **Expected:** a notice that an import did not finish and how many books were saved;
+   Resume finishes the rest and nothing is added twice.
+5. **Roll back** from the closing report or *Import history*. **Expected:** a preview (books removed /
+   kept), a fresh recovery file, and only this import's untouched books removed. Edit one imported book
+   first to see it kept.
+6. **The 241.** Note the total time, whether the page reloaded, and whether the file-handle warning appeared.
+
+Report: iPad model and iOS, how many files, batches, time, any pause and the message shown.
+
 ## D. If something goes wrong
 
 - The app and the check page never delete anything outside their own origin.

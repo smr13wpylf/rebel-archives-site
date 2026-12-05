@@ -14,7 +14,7 @@ is *worth*, and the traps already fallen into.
 - Built: Library Manager (compare, import modes, merge, restore), imported-HTML security fix
   and remote-image block, storage seam (S0), separate-record storage (S1), device-testing
   tooling, editor caret/footnote repair, optional local caret diagnostics.
-- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **20 suites**;
+- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **21 suites**;
   `--scale` adds the 156 MB suites.
 
 ## How much to trust each thing
@@ -31,6 +31,7 @@ is *worth*, and the traps already fallen into.
 | Word (.docx) import, single and bulk (D-020) | tested: 108 checks, 241 files in ~9 s, hostile and damaged files; 60 pandoc docs match Mammoth letter for letter. **No document saved by Word/Pages/Google Docs has been tried** | not tested | **not tested**; `DecompressionStream('deflate-raw')` in Safari unverified ([§I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)) |
 | Bulk import of several text files | tested (38 checks) | not tested | **works** (owner: a 241-file selection; only the 2 non-Word files were recognised, which is why D-020 exists) |
 | Import sessions: file list, batches, duplicates, manifest, reconciliation (D-022) | tested: `batches.browser.js` (~80 checks), `batch.test.js` (52); several batches from one picker use, duplicates across reloads, nothing existing changed | not tested | **not tested**: retained `File` handles between batches, hashing speed, the 192 MiB memory assumption ([§J](DEVICE_TESTING.md#j-the-file-list-and-batches-on-the-ipad)) |
+| Automatic bulk import, journal, resume, rollback (D-023) | tested: `auto-import.browser.js` (93), `auto-import-scale.browser.js` (13, `--scale`: 110 MB library + 122 MB of files in 3 batches), `batch.test.js` (69); one recovery file, journal checkpoints, interruption + resume, rollback keeps edited books | not tested | **not tested**: files staying readable across many unattended batches, backgrounding the tab mid-run, the 192 MiB memory assumption ([§K](DEVICE_TESTING.md#k-automatic-import-on-the-ipad)) |
 | Footnote lands at the caret | tested incl. emulations | not tested | **confirmed, collapsed caret** (Run 3); selected word **unconfirmed** |
 | Other toolbar tools at the caret, numbering between notes, Cancel, hardware shortcut | tested | not tested | **unconfirmed** ([DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)) |
 | Whole-library single record > ~127 MiB | **refused** (that build) | **accepted** (170 MB) | **accepted** (170 MB) |

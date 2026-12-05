@@ -115,6 +115,13 @@ Windows laptop device checks of the new storage, and the iPad footnote runs. Sti
 The step-by-step checklist is [DEVICE_TESTING.md](DEVICE_TESTING.md); results so far are in
 [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).
 
+- **Automatic bulk import.** Choose files once, answer one question (naming, duplicates), save one
+  recovery file, and the app reads and saves every batch itself within the same memory limits, each batch
+  an all-or-nothing write. Pause, resume or cancel at any time; it stops by itself only for a real problem.
+  A progress journal (separate from your library, no manuscript text) survives interruptions, a resume
+  cannot import a file twice, and **Roll back** removes only the books an import added that are still
+  exactly as imported. Reviewing each batch by hand is still an option.
+
 ## Deliberately not included
 
 - **Migrating an existing library** to the new storage (S2): needs the owner's explicit approval
@@ -125,7 +132,7 @@ The step-by-step checklist is [DEVICE_TESTING.md](DEVICE_TESTING.md); results so
 
 ## How it was checked
 
-16 automated suites, **524 checks**, all passing in Chromium: the comparison, merge and
+21 automated suites, all passing in Chromium: the comparison, merge and
 record-layout engines, and browser suites for import, bulk import, merge, restore, security,
 the editor caret, privacy, both storages and the device tools. Larger suites run a synthetic
 **156 MB** library (a 91 MB library plus a 65 MB file) through the real app; they last passed
@@ -133,4 +140,4 @@ before the final editor and bulk-import changes. Regression tests were checked t
 code they guard** before being trusted. All test data is synthetic.
 
 For the full story: [STATUS.md](STATUS.md), [HANDOFF.md](HANDOFF.md) and
-[DECISIONS.md](DECISIONS.md) (D-010 to D-019).
+[DECISIONS.md](DECISIONS.md) (D-010 to D-023).
