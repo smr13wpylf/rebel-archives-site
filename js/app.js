@@ -2068,6 +2068,25 @@
 
   /* Hand a string or a Blob to the browser as a download. A failure is reported, never swallowed: the person must
      know that nothing was saved. Returns true when the download was started. */
+  /* Large downloads are bounded, because browsers cap how much Blob data a page may hold at once: headless Chromium
+     here failed with NotReadableError once about 512 MiB of Blobs were alive together, which is what stopped a
+     640 MB library after three parts (D-024). A download's address is kept only while the browser starts reading it,
+     then released, and a multi-part backup waits (blobRoom) until earlier parts have been released before it
+     builds the next. Whether Brave on Windows or Safari on iPad has the same ceiling is not known. */
+  var BLOB_BUDGET = 320 * 1048576, BLOB_HOLD_LARGE = 30000, BLOB_HOLD_SMALL = 120000;
+  var blobLive = [];
+  function blobLiveBytes() { return blobLive.reduce(function (n, x) { return n + x.bytes; }, 0); }
+  function blobRoom(bytes, cancelled, waiting) {
+    return new Promise(function (resolve, reject) {
+      (function check() {
+        if (cancelled && cancelled()) { reject(RebelBackup.BackupError('Stopped.', 'cancelled')); return; }
+        if (!blobLive.length || blobLiveBytes() + bytes <= BLOB_BUDGET) { resolve(); return; }
+        if (waiting) waiting();
+        setTimeout(check, 250);
+      })();
+    });
+  }
+
   function download(filename, mime, content, onError) {
     try {
       var blob = new Blob([content], { type: mime });
@@ -2078,8 +2097,12 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      // A large file needs its address for as long as the browser takes to start reading it.
-      setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+      var big = blob.size >= 8 * 1048576, entry = { url: url, bytes: big ? blob.size : 0 };
+      if (big) blobLive.push(entry);
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+        var at = blobLive.indexOf(entry); if (at >= 0) blobLive.splice(at, 1);
+      }, big ? BLOB_HOLD_LARGE : BLOB_HOLD_SMALL);
       return true;
     } catch (e) {
       var msg = 'The download of ' + filename + ' could not be started (' + ((e && e.name) ? e.name + ': ' : '') + ((e && e.message) || 'unknown error') + '). Nothing was saved.';
@@ -2137,6 +2160,7 @@
     var where = p.parts > 1 ? 'Part ' + p.part + ' of ' + p.parts + ': ' : '';
     if (p.phase === 'verifying' || p.phase === 'scanning') return where + 'checking it by reading it back…';
     if (p.phase === 'saving') return where + 'handing it to your browser…';
+    if (p.phase === 'waiting') return where + 'waiting for your browser to take the earlier files…';
     return where + 'writing…';
   }
 
@@ -2167,7 +2191,9 @@
         if (o.cancelled && o.cancelled()) throw RebelBackup.BackupError('Stopped.', 'cancelled');
         var sub = books.slice(plan[i].from, plan[i].to);
         report(i, 'writing', 0);
-        return RebelBackup.writePart({
+        var estimate = RebelBackup.estimateBook ? sub.reduce(function (n, b) { return n + RebelBackup.estimateBook(b); }, 0) : partBytes;
+        return blobRoom(Math.min(estimate, partBytes), o.cancelled, function () { report(i, 'waiting', 0); }).then(function () {
+          return RebelBackup.writePart({
           meta: meta, books: sub, cancelled: o.cancelled,
           set: n > 1 ? { id: setId, part: i + 1, parts: n, books: books.length, chapters: totalChapters } : null,
           onProgress: function (p) { report(i, 'writing', 0.5 * p.done / Math.max(1, p.total)); }
@@ -2188,6 +2214,7 @@
             // Several downloads in a row: let the browser register this one before the next is prepared.
             return new Promise(function (r) { setTimeout(r, which.length > 1 ? 300 : 0); });
           });
+        });
         });
       });
     });
@@ -2342,7 +2369,7 @@
   }
 
   $('#btn-backup').addEventListener('click', function () { openBackupDialog(); });
-  backupGo.addEventListener('click', function () { var v = backupView; if (v && !v.running) { var parts = RebelBackup.planParts(v.lib.books, v.mib * 1048576).length; startBackup(v); } });
+  backupGo.addEventListener('click', function () { var v = backupView; if (v && !v.running) startBackup(v); });
   backupClose.addEventListener('click', closeBackupDialog);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !backupModal.hidden) closeBackupDialog(); });
 
@@ -2893,9 +2920,9 @@
         refreshImport();
       }, 'Reset every title in this list to its file name');
     }
-    button('Download list (CSV)', function () { download('rebel-archives-import-manifest-' + todayKey() + '.csv', 'text/csv', RebelBatch.manifestCSV(s)); },
+    button('Download list (CSV)', function () { downloadManifest('csv', s); },
       'Every file, its status and fingerprints. No manuscript text.');
-    button('Download list (JSON)', function () { download('rebel-archives-import-manifest-' + todayKey() + '.json', 'application/json', JSON.stringify(RebelBatch.manifest(s), null, 2)); },
+    button('Download list (JSON)', function () { downloadManifest('json', s); },
       'Every file, its status and fingerprints. No manuscript text.');
     box.appendChild(actions);
 
@@ -3747,7 +3774,7 @@
         if (!live) {
           if (!RebelBatch.isFinal(r) && r.entries.some(isTodo)) act('Resume…', function () { startResume(r); });
           if (r.batches.some(function (b) { return b.items.length; }) && r.state !== 'rolledback') act('Roll back…', function () { openRollback(r); });
-          act('Download report (CSV)', function () { download('rebel-archives-import-manifest-' + todayKey() + '.csv', 'text/csv', RebelBatch.manifestCSV(recordSession(r))); });
+          act('Download report (CSV)', function () { downloadManifest('csv', recordSession(r)); });
           act('Delete record', function () { RebelJournal.remove(r.id).then(function () { openHistory(); refreshImportNotice(); }, noop); });
         }
         holder.appendChild(row);
@@ -4123,6 +4150,18 @@
     }).join('|');
   }
 
+  /* The import list as a file. A download that fails must say so: this used to throw from a click handler, where
+     nothing on the page showed it (a real-device report, cause not established; D-024). The browser never says whether
+     the file arrived, so success is worded as a request. */
+  function downloadManifest(kind, s) {
+    var name = 'rebel-archives-import-manifest-' + todayKey() + '.' + kind, text;
+    try { text = kind === 'csv' ? RebelBatch.manifestCSV(s) : JSON.stringify(RebelBatch.manifest(s), null, 2); }
+    catch (e) { setImportStatus('The list could not be built (' + ((e && e.name) ? e.name + ': ' : '') + ((e && e.message) || 'unknown error') + '). Nothing was saved. Your imported books are not affected.', true); return; }
+    if (download(name, kind === 'csv' ? 'text/csv;charset=utf-8' : 'application/json', text, function (m) { setImportStatus(m, true); })) {
+      setImportStatus('Your browser was asked to download ' + name + ' (' + Math.max(1, Math.round(text.length / 1024)) + ' KB). If nothing arrives, check whether this browser is blocking downloads or asking to allow several, then try again.');
+    }
+  }
+
   function setImportStatus(text, bad) {
     importStatus.textContent = text || '';
     importStatus.className = 'import-status' + (bad ? ' import-status-bad' : '');
@@ -4153,6 +4192,7 @@
     var p = pendingImport;
     if (!p || importBusy) return false;
     if (p.history) return false;
+    if (p.partial) return false;
     if (p.setup) return p.mode === 'manual' || (p.journalOK === true && (!needsRecovery() || p.recovery.state === 'confirmed'));
     if (p.resume) return !!p.files && (!needsRecovery() || p.recovery.state === 'confirmed');
     if (p.rollback) return !!p.plan && p.plan.remove.length > 0 && (!needsRecovery() || p.recovery.state === 'confirmed');
@@ -4839,7 +4879,28 @@
     importCancel.disabled = true;
     setImportStatus('Saving…');
 
-    commitBooks(build).then(function () {
+    var groups = null, saved = 0, total = 0;
+    if (backend.name === 'v2' && (p.mode === 'copies' || p.mode === 'selected' || (p.mode === 'restore' && !db.books.length))) {
+      // D-024: one transaction holding hundreds of megabytes can be refused by the browser (headless Chromium fails
+      // with "Failed to write blobs" at about 640 MB). Adding books never changes the ones already here, so a large
+      // addition is saved in several transactions, each complete or not at all; if one fails, the books before it
+      // stay saved and the message says exactly how many. Replacing a library that has books in it stays one transaction.
+      var list = p.mode === 'restore' ? keptBooks(p) : chosenImportBooks();
+      total = list.length;
+      groups = groupBooksByBytes(list, TX_BYTES);
+      if (groups.length < 2) groups = null;
+    }
+    var run;
+    if (groups) {
+      run = groups.reduce(function (chain, group, k) {
+        return chain.then(function () {
+          setImportStatus('Saving… ' + (k + 1) + ' of ' + groups.length + ' parts (' + saved + ' of ' + total + ' books so far)');
+          return commitBooks(function (current) { return current.concat(group); }).then(function () { saved += group.length; });
+        });
+      }, Promise.resolve());
+    } else run = commitBooks(build);
+
+    run.then(function () {
       importBusy = false;
       closeImportDialog();
       renderLibrary();
@@ -4849,10 +4910,34 @@
       importCancel.disabled = false;
       var rec = p.recovery.state === 'confirmed' ? ' The recovery file you saved, ' + p.recovery.filename +
         ', is a complete copy of the library from before this attempt.' : '';
-      setImportStatus('This could not be saved (' + describeWriteError(err) + '). ' +
-        'Nothing was changed: your library is exactly as it was.' + rec, true);
+      if (saved > 0) {
+        // Some parts are saved and stay saved; nothing that was here before has been changed. Applying again would add
+        // those books a second time, so this window is finished: close it and import the books that are missing.
+        p.partial = true;
+        renderLibrary();
+        setImportStatus('Only part of this was saved (' + describeWriteError(err) + '). ' + plural(saved, 'book') + ' of ' + total +
+          ' were added and are safe; the rest were not added. Nothing that was already here was changed. Close this window, then use “Import selected books” to add the rest.' + rec, true);
+      } else {
+        var big = (p.mode === 'merge' || p.mode === 'restore') && estimateLibraryBytes(nextLibraryBooks(p)) > TX_BYTES;
+        setImportStatus('This could not be saved (' + describeWriteError(err) + '). ' +
+          'Nothing was changed: your library is exactly as it was.' + rec +
+          (big ? ' A library this large can be refused by the browser when it is replaced in one piece. “Import as copies” saves in several parts and can be used instead; so can restoring into an empty library.' : ''), true);
+      }
       importApply.disabled = !canApplyImport();
     });
+  }
+
+  /* Books in order, grouped so that each group's text is at most `limit` characters (a book is never split). */
+  var TX_BYTES = 96 * 1048576;
+  function groupBooksByBytes(books, limit) {
+    var groups = [], cur = [], size = 0;
+    books.forEach(function (b) {
+      var n = estimateLibraryBytes([b]);
+      if (cur.length && size + n > limit) { groups.push(cur); cur = []; size = 0; }
+      cur.push(b); size += n;
+    });
+    if (cur.length) groups.push(cur);
+    return groups;
   }
 
   /* Closing a file list before it is saved discards this batch's conversions (they were only ever in memory);

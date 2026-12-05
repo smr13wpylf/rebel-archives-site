@@ -14,8 +14,24 @@ is *worth*, and the traps already fallen into.
 - Built: Library Manager (compare, import modes, merge, restore), imported-HTML security fix
   and remote-image block, storage seam (S0), separate-record storage (S1), device-testing
   tooling, editor caret/footnote repair, optional local caret diagnostics.
-- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **21 suites**;
+- `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **23 suites**;
   `--scale` adds the 156 MB suites.
+
+## D-024: large-library backup
+
+A real Brave/Windows run (241 files, 165 books, new storage) ended with **Backup all failing on V8's string limit**.
+The fix is a new engine, `js/backup.js` (streamed writer, per-book SHA-256 trailer, parts/sets, byte-span reader),
+used by Backup all, recovery files, Import, Compare and the original-storage download. Read
+[DECISIONS.md D-024](DECISIONS.md) before touching it. Things that cost time and will again:
+- **Do not make a Blob bigger than ~384 MB or hold more than ~512 MB of Blobs at once** (headless Chromium returns
+  `NotReadableError`; downloads are paced by a Blob budget in `app.js`). Brave/iPad limits are unknown.
+- **One IndexedDB transaction of ~600 MB can be refused** ("Failed to write blobs" in a persistent profile,
+  `QuotaExceededError` in an ephemeral one when the library already has books). Additions to the new storage are therefore
+  committed in ≤96 MB transactions; *replacing* a library that has books is still one atomic transaction (staged restore is
+  designed, not built).
+- The reader never decodes a file as one string: do not "simplify" it to `Blob.text()` + `JSON.parse`.
+- `integrity` is a file property, not library data: `sanitizeBook()` must never see it; tests that compare a downloaded
+  backup with a library use `t.libraryOf()` / `t.withoutTrailer()`.
 
 ## How much to trust each thing
 

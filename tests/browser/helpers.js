@@ -21,9 +21,19 @@ function finish(extra) {
 
 async function start(options) {
   options = options || {};
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
-  const ctx = await browser.newContext({ acceptDownloads: true, viewport: options.viewport || { width: 1100, height: 900 } });
-  const page = await ctx.newPage();
+  // options.persistent: a real on-disk profile, as Brave or Chrome use, instead of the throw-away in-memory one. Large
+  // IndexedDB and Blob behaviour differs between the two, so the scale suites say which they used.
+  const launch = { executablePath: process.env.CHROMIUM || '/opt/pw-browsers/chromium', args: ['--no-sandbox'] };
+  const view = { acceptDownloads: true, viewport: options.viewport || { width: 1100, height: 900 } };
+  let browser, ctx;
+  if (options.persistent) {
+    ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), 'ws-profile-')), Object.assign({}, launch, view));
+    browser = { close: () => ctx.close() };
+  } else {
+    browser = await chromium.launch(launch);
+    ctx = await browser.newContext(view);
+  }
+  const page = ctx.pages()[0] || await ctx.newPage();
   const t = { browser, page, errors: [], csp: [], dialogs: [], dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-test-')) };
   // The page's Content-Security-Policy reports every inline handler its parser meets, even in an
   // inert document where nothing runs. That is the policy working, not an app error, so it is

@@ -130,8 +130,30 @@ document order on load and before every save.
 ## Backup files
 
 **Backup all** downloads `rebel-archives-backup-YYYY-MM-DD.json` containing
-`JSON.stringify(db, null, 2)` — the whole library object above, pretty-printed,
-including every embedded image.
+the whole library object above, laid out exactly as `JSON.stringify(db, null, 2)`
+would write it, including every embedded image, **followed by one extra
+top-level member, `integrity`** (D-024). The library is never built as one string:
+a backup is written piece by piece, and a library larger than `part size` (default
+128 MiB, choices 64/128/256/384) is written as a **set of files**,
+`rebel-archives-backup-YYYY-MM-DD-part-i-of-n.json`, each of them an ordinary
+backup of some of the books (a book is never split, books keep their order).
+
+```
+{ "version": 1, "settings": {…}, "books": [ … ],
+  "integrity": { "format": "writing-studio-backup", "formatVersion": 1, "algorithm": "sha256",
+                 "books": 12, "chapters": 80, "totalBooks": 40, "totalChapters": 240,
+                 "set": { "id": "…", "part": 2, "parts": 5, "books": 40, "chapters": 240 } | null,
+                 "items": [ { "id": "<book id>", "bytes": 1234, "sha256": "<hex of that book's exact bytes>" }, … ] } }
+```
+
+`integrity` is a property of the file, not library data: nothing reads it back into the
+library, `sanitizeBook()` never sees it, and an older version of the app that does not know
+it ignores it, so every part opens in older versions as a smaller library. A backup without
+it (made before D-024) is read as "structure checked, no checksums". The checksum of a book
+is the SHA-256 of the exact bytes of that book's element in the file, so one changed
+character is caught even when the JSON still parses. Parts belong to one set only if they
+share `set.id`; the set is complete only when every `part` of `parts` is present once.
+Files are read as bytes and scanned, never decoded as one string, so a file of any size opens.
 
 A backup file is a complete library, not a delta. It contains private
 manuscripts and must never be committed to this repository or published.

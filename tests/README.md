@@ -8,6 +8,10 @@ named application directories, not `tests/`).
 | `compare.test.js` | Node | the read-only comparison engine |
 | `merge.test.js` | Node | merge planning, restore validation, idempotence, a randomised no-loss check |
 | `merge.scale.test.js` | Node, ~1 GB RAM | the engine on ~91 MB + ~65 MB (156 MB) |
+| `backup.test.js` | Node | the large-library backup engine (D-024): the writer equals `JSON.stringify` byte for byte, the byte-span reader at every slice size, per-book checksums, truncation, parts and sets (missing, duplicate, foreign), a book too large |
+| `backup.scale.test.js` | Node, `--scale`, ~4 GB RAM, `--max-old-space-size=8192` | a 700 MB library as parts and a 1.1 GB library as one streamed file: written, read back from disk and compared; one changed byte caught; the string limit shown with the call that failed on the device |
+| `browser/backup.browser.js` | Playwright | Backup all as one file and as a 150 MB set of parts, Save again, Check a backup, tampered file blocks restore, v1 / bare / single / Markdown / damaged / empty paths unchanged, missing/duplicate/foreign parts named, restore from a set into a clean device, failed download reported, no network |
+| `browser/backup-scale.browser.js` | Playwright, `--scale`, minutes | a 640 MB library (set `BACKUP_SCALE_MB=1000` for ~1 GB) backed up through the app as parts, read back from disk, restored on an empty device, backed up again and compared with the source; and the all-or-nothing replacement of a library that already has books |
 | `browser/smoke.browser.js` | Playwright | Compare, Backup all, editor save |
 | `browser/import.browser.js` | Playwright | import dialog, recovery gate, failed writes |
 | `browser/docx.browser.js` | Playwright | Word import: formatting, headings to chapters, lists, tables, links, pictures, notes, text boxes, hostile and damaged files, files from python-docx / pandoc / LibreOffice when installed, a 241-file mixed selection, progress, Cancel, the batch size stop, source files unchanged |

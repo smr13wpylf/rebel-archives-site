@@ -125,12 +125,18 @@ async function typeAndMeasure(t, label) {
 
   H.section('a full backup of it, checked against the sources');
   t0 = Date.now();
-  const [bd] = await Promise.all([page.waitForEvent('download', { timeout: 600000 }), page.click('#btn-backup')]);
+  // 150 MB is more than the default part size, so Backup all offers a set of parts (D-024) and waits for Start.
+  const got = []; page.on('download', d => got.push(d));
+  await page.click('#btn-backup');
+  await page.waitForSelector('#backup-go:not([hidden])');
+  await page.click('#backup-go');
   await page.waitForFunction(() => /done|failed/.test(document.querySelector('#backup-title').textContent), null, { timeout: 600000 });
   await page.click('#backup-close');
-  const backupPath = await bd.path();
-  console.log('        Backup all: ' + mb(fs.statSync(backupPath).size) + ' in ' + sec(Date.now() - t0));
-  const backup = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
+  const parts = []; for (const d of got) parts.push(await d.path());
+  const backup = { books: [] };
+  parts.forEach(f => { const o = JSON.parse(fs.readFileSync(f, 'utf8')); o.books.forEach(b => backup.books.push(b)); });   // each part is under the string limit
+  const backupPath = parts[0], backupBytes = parts.reduce((n, f) => n + fs.statSync(f).size, 0);
+  console.log('        Backup all: ' + parts.length + ' files, ' + mb(backupBytes) + ' in ' + sec(Date.now() - t0));
   const want = new Map();
   [left, S.make({ tag: 'R', books: NEW_BOOKS, chapters: 3, bytes: BYTES, seed: 12, titlePrefix: 'Elsewhere' })].forEach(lib => lib.books.forEach(b => b.chapters.forEach(c => want.set(b.id + '/' + c.id, c.content))));
   let compared = 0, wrong = 0;
@@ -138,7 +144,7 @@ async function typeAndMeasure(t, label) {
   // the one chapter edited above (Volume 40) legitimately differs from its generated source
   H.ok(backup.books.length === expectBooks && compared === 360 + 3 * NEW_BOOKS && wrong === 1, `${compared} chapters compared character by character with their sources: ${wrong} difference (the one chapter edited during the timing step)`);
   const ids = backup.books.map(b => b.id); H.ok(new Set(ids).size === ids.length, 'book ids are unique');
-  results.backupBytes = fs.statSync(backupPath).size;
+  results.backupBytes = backupBytes;
   H.ok(t.errors.filter(e => !/Failed to load resource/.test(e)).length === 0, 'no application errors');
   const storageEnd = await usage(page);
   await t.close();

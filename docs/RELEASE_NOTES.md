@@ -10,6 +10,16 @@ nothing is sent anywhere.
 
 ## Highlights
 
+- **Backups of any size.** "Backup all" no longer builds the whole library as one piece of text, which a
+  large library (about 600 MB, 165 books) outgrew. A library is saved as one file, or, past a chosen size
+  (64–384 MB, default 128), as a **set of files** (`…-part-1-of-5.json`, …), each an ordinary backup of some of
+  the books. Every file is read back and compared with your library before it is handed to your browser, has a
+  checksum for each book inside it, and a progress dialog says what is happening and when it is done. **Check a
+  backup…** verifies files without opening them; **Import** and **Compare** take a whole set at once (naming a
+  missing, repeated or foreign part), and a file whose checksums do not match cannot be used to replace your
+  library. Older backups open as before; the new files open in older versions as smaller libraries. Recovery
+  files are made the same way. A very large import or restore into an empty library is saved in several
+  transactions instead of one.
 - **Bring libraries together safely.** Compare two libraries, import them as copies, **merge**
   chapter by chapter without ever losing a version, or **restore** a whole backup, each behind
   a preview and a recovery file you confirm you have saved.

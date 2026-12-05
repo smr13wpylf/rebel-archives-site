@@ -149,6 +149,14 @@ const estimate = lib => lib.books.reduce((n, b) => n + 1024 + (typeof b.cover ==
   H.ok(man.files.find(f => f.file_name === 'vol-8.md').file_sha256 === sha(fresh) && man.files.find(f => f.file_name === 'vol-8.md').proposed_title === 'Volume 8' && man.files.find(f => f.file_name === 'vol-8.md').book_title === 'The Eighth, renamed', 'fingerprint, proposed title and edited title are recorded');
   H.ok(!/Distinct sentence/.test(csv) && !/Distinct sentence/.test(JSON.stringify(man)), 'no manuscript text is in either manifest');
 
+  // A download the browser cannot start used to throw from the click handler and show nothing (a real-device report, D-024).
+  await page.evaluate(() => { window.__c = URL.createObjectURL; URL.createObjectURL = function () { throw new Error('blocked by the browser'); }; });
+  await page.click('text=Download list (CSV)');
+  H.ok(/could not be started \(Error: blocked by the browser\)/.test(await page.locator('#import-status').innerText()), 'a list that cannot be downloaded says so on the page');
+  await page.evaluate(() => { URL.createObjectURL = window.__c; });
+  const [csvAgain] = await Promise.all([page.waitForEvent('download'), page.click('text=Download list (CSV)')]);
+  H.ok(/Your browser was asked to download rebel-archives-import-manifest-.*\.csv \(\d+ KB\)/.test(await page.locator('#import-status').innerText()) && !!csvAgain, 'and when it works it says what was requested, not that it arrived');
+
   H.section('saving a forced duplicate appends; nothing existing changes');
   const rec3 = await t.recover();
   await page.click('#import-apply'); await finished();

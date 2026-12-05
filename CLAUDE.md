@@ -31,6 +31,7 @@ js/compare.js        read-only library comparison; pure, runs in Node too
 js/docx.js           Word (.docx) import: zip + OOXML to chapters, client-side, no dependency (D-020)
 js/journal.js        automatic-import progress journal: its own IndexedDB database, no manuscript text (D-023)
 js/batch.js          import sessions: statuses, file classes, fingerprints, duplicates, memory budget, manifest; pure, runs in Node too (D-022)
+js/backup.js         large-library backup: streaming writer, per-book checksums, parts, byte-span reader and set assembly; pure, runs in Node too (D-024)
 js/merge.js          merge planning and restore validation; pure, runs in Node too
 js/store.js          record layout (split/join/diff) for the new storage; pure, runs in Node too
 js/storage-v2.js     the experimental separate-record storage; off by default

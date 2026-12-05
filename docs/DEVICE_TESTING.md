@@ -283,6 +283,39 @@ the tab mid-run, and whether memory holds. **Use the test address and not your r
 
 Report: iPad model and iOS, how many files, batches, time, any pause and the message shown.
 
+## L. Large backups and restores, on Brave/Windows and the iPad
+
+Context (D-024): on Brave/Windows, "Backup all" of the imported 165-book library failed with `Invalid string length`.
+It now writes a set of files. Chromium in the container made and restored a 640 MB and a 1 GB library; that says
+nothing about Brave's Blob limit, its download prompts, or the iPad. **Do this on a copy of the real library
+(the device that has it), not on a device whose only copy it is, until step 3 has passed.** Nothing here changes the
+library: Backup all and Check only read it.
+
+1. **Backup all.** **Expected:** a dialog with a part size (default 128 MB) and "A library this size is saved as a
+   set of N files". Press *Start backup*. If the browser asks to allow several downloads, choose **Allow**.
+   **Expected:** progress ("Part 2 of 5: writing… / checking it by reading it back…"; sometimes "waiting for your
+   browser to take the earlier files…", which is the app pacing itself), then "Backup made: N files · 165 books · …"
+   with each file listed. Note the time, the part sizes, and any message in red. If a download prompt
+   or failure appears, send the exact text.
+2. **Check a backup…** (button inside the dialog). Choose **all** the files at once. **Expected:** "These files are
+   readable, and together they are a complete backup", "Every book matches its checksum". Then choose all but
+   one: **expected** "Missing part …".
+3. **Move it.** On a *different* browser profile or device (or after Import into an empty profile), choose
+   **Import** and select every file of the set together. **Expected:** "These N files are one backup set … every
+   one of the 165 books matches its checksum". Choose **Restore entire library** (an empty library needs no
+   typed word; one with books does) and apply. **Expected:** the books, chapter counts, pictures and notes match
+   the first device. Note whether it said "Saving… k of n parts". If the browser refuses a *replacement* of a library
+   that already has books in one write, the message says nothing was changed and suggests *Import as copies*; send it.
+4. **The recovery file.** On a library with books, start any import and press *Download recovery file*. **Expected:**
+   the same set of files, a progress bar with *Cancel*, and a box to tick when you have checked all of them.
+5. **The manifest lists.** After an import, open the closing report or *Import history* and press **Download list (CSV)**
+   and **(JSON)**. **Expected:** a status line "Your browser was asked to download … (N KB)". If nothing arrives or a
+   message appears, send the message and say which browser setting (Shields, download prompts) was on. The container
+   could not reproduce the failure.
+
+Report: browser and version, Windows or iPad model and iOS, library size, part size chosen, number of files, time
+for Backup all, any prompt or message, and whether the second device's books matched.
+
 ## D. If something goes wrong
 
 - The app and the check page never delete anything outside their own origin.

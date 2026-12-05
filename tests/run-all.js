@@ -19,6 +19,7 @@ const suites = [
   ['browser', 'browser/docx.browser.js'],
   ['browser', 'browser/batches.browser.js'],
   ['browser', 'browser/auto-import.browser.js'],
+  ['browser', 'browser/backup.browser.js'],
   ['browser', 'browser/merge.browser.js'],
   ['browser', 'browser/restore.browser.js'],
   ['browser', 'browser/security.browser.js'],
@@ -30,7 +31,7 @@ const suites = [
   ['browser', 'browser/service-worker.browser.js'],
   ['browser', 'browser/device-check.browser.js']
 ];
-if (scale) suites.push(['node', 'merge.scale.test.js'], ['node', 'backup.scale.test.js', ['--max-old-space-size=8192']], ['browser', 'browser/scale.browser.js'], ['browser', 'browser/storage-v2-scale.browser.js'], ['browser', 'browser/auto-import-scale.browser.js']);
+if (scale) suites.push(['node', 'merge.scale.test.js'], ['node', 'backup.scale.test.js', ['--max-old-space-size=8192']], ['browser', 'browser/scale.browser.js'], ['browser', 'browser/storage-v2-scale.browser.js'], ['browser', 'browser/auto-import-scale.browser.js'], ['browser', 'browser/backup-scale.browser.js', ['--max-old-space-size=8192']]);
 
 let playwright = true;
 try { require.resolve('playwright'); } catch (e) { playwright = false; }

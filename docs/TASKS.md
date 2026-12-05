@@ -8,6 +8,8 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 # NEXT — owner verification on the iPad, then decide S2
 
+00. **Large backups on the real device** ([DEVICE_TESTING.md §L](DEVICE_TESTING.md#l-large-backups-and-restores-on-brave-windows-and-the-ipad), D-024): on the Brave/Windows machine that has the 165-book library, run **Backup all** (expect a set of files; allow several downloads if asked), then **Check a backup…** on the files, then import them on a second device or profile. Built and passing in headless Chromium and Node only. Open: Brave's Blob limit and download prompts, the iPad's memory when opening a set, and whether a single large IndexedDB write succeeds there (the app falls back to several transactions for additions only). **Not built, next if restore memory or single-write refusal proves to be the limit:** a *staged restore* (D-024 §Restore) for libraries that already have books. If the manifest list download still fails there, the page now says why; send that message.
+
 Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remains is
 **verification on real hardware and decisions**, in this order:
 

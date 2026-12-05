@@ -114,6 +114,71 @@ the addendum: reproduce, then make the failure visible (a named error and a reco
 and the speed of hashing on a device are **unverified until the device confirms them**. Everything measured in
 this change is headless Chromium or Node on Linux.
 
+### D-024 addendum — what was built and measured (2026-12-05)
+
+**Built.** `js/backup.js` (writer, reader, checksums, parts, sets), the Backup dialog, **Check a backup…**, set-aware
+Import and Compare, the asynchronous recovery gate (progress, Cancel, sets), the original-storage download, and
+bounded transactions for large additions. **Nothing in the stored library, `sanitizeBook()` or the storage layer's
+format changed**; the only write-path change is that an *addition* to the new storage larger than 96 MB is committed as
+several transactions (below). Cache version v30.
+
+**Measured. Node on Linux** (`tests/backup.scale.test.js`): a 700 MB library as six parts and a 1.1 GB library as one
+streamed file, each written, read back from disk book by book and compared with the source; the very call that
+failed on the device (`JSON.stringify(library, null, 2)`) fails with `Invalid string length` on both; one changed
+byte at 37 % is caught by exactly one book's checksum; the same file cut at 80 % is refused as truncated.
+**Headless Chromium on Linux, through the app** (`tests/browser/backup-scale.browser.js`, persistent on-disk profile):
+a library of 636 MB (40 books) and one of 1,002 MB (63 books, 378 chapters, images and covers) were each backed up as
+5 and 8 parts of ≤127 MB (66 s and 99 s, JS heap about 660 MB and 1.08 GB), every part read back from disk and every
+book, chapter and image identical to the source, every checksum good; then restored from the files into an empty
+profile (read and checked 8 files in about 12 s), saved in 11 transactions, reloaded, backed up again and
+compared again: identical. Peak heap while holding the 1 GB library about 1.0 GB, and about 2 GB for the app just
+after loading it on the new storage (the storage keeps a snapshot of every record).
+
+**Findings that changed the design after the engine was done.**
+1. **Blob data is bounded per page, not just per Blob.** Headless Chromium returned `NotReadableError` once about
+   512 MiB of Blobs were alive together; three 128 MiB parts were fine and the fourth failed, because each finished
+   part's download address stayed alive (the first version held it for 120 s) and the browser only frees Blob data
+   when both the address and the script's references are gone. Now an address is released 30 s after the click, and
+   a multi-part backup waits (`blobRoom`, budget 320 MiB) until earlier parts have been released before building the
+   next. Cost: about 30 s of waiting per part beyond the first two, shown as "waiting for your browser to take the
+   earlier files…". Brave and Safari may have different limits; unmeasured.
+2. **A single IndexedDB transaction of ~640 MB is refused by Chromium.** In an on-disk profile with `Failed to write
+   blobs (InvalidBlob)` (reported by the app as DataError); in the throw-away in-memory profile as `QuotaExceededError`
+   when the library already had books, and at about 860 MB in total even when it did not (so the scale suite uses an
+   on-disk profile unless told otherwise). The seeding in the test and any large addition therefore use several
+   transactions. In the app: **adding** books to the new storage (Import as copies, Import selected books, Restore
+   into an empty library) is split into transactions of at most ~96 MB each; if one fails, the books before it stay
+   saved, nothing that was already there changes, the message says how many of how many were added, and applying again is
+   withdrawn so nothing is added twice. **Replacing** a library that already has books (Restore) and Merge stay a single
+   atomic transaction, so they keep "nothing changed" on failure; in headless Chromium a 640 MB replacement is refused
+   and leaves the library exactly as it was, with advice to use Import as copies. Whether Brave on Windows or the iPad
+   accept one write that large is **unknown**. The staged restore described above is the fix if they do not.
+3. **A checksum catches what parsing cannot.** One changed character inside a chapter leaves valid JSON; the
+   per-book SHA-256 flags it and the dialog withdraws "Restore entire library" (copies and merge stay available so the
+   person can still read what the file holds).
+
+**Compare, merge, rollback, journal.** Compare and Import read sets the same way. The saved comparison report no longer
+round-trips through a whole-report string (it is copied by walking the object). Merge and rollback hold library objects,
+never a serialised library; the auto-import journal never held manuscript text. `JSON.stringify` of anything large no
+longer happens anywhere in the app; the remaining calls are per record (each chapter in the new storage, each book for a
+checksum) or small (manifests, the journal, `localStorage`).
+
+**Manifest CSV / JSON failures: not reproduced, cause not established.** A 241-file mixed selection (165 Word and
+Markdown documents, 65 copies, 6 PDFs, 1 damaged file, 4 pictures) was run through the real automatic import on both
+storages in headless Chromium and both lists downloaded correctly (CSV 80 KB, JSON 176 KB, no console error). What is
+known: the lists are small, so neither the string limit nor Blob budget applies; the old download helper revoked its
+address after 2 s with no error handling, so a failure inside the click handler was silent. What is *not* known: the
+reason on Brave/Windows (a blocked "download multiple files" prompt, Shields, memory pressure from the 1 GB heap, or
+something else). Changed: every download now reports a failure on the page (`download()` returns false and shows
+the browser's own error text), the manifest buttons build the list inside a guard, say "Your browser was asked to
+download … (N KB)" on success, and keep the address alive longer. **Stated plainly: this may not fix it.** The
+device checklist (DEVICE_TESTING §L step 5) asks for the exact message.
+
+**Still unverified, on purpose.** Brave/Windows and the iPad: Blob limits, several downloads at once, the
+"allow multiple downloads" prompt, one large IndexedDB write, memory when opening a set, hashing speed. Restore memory
+for a library that already has a large library on the device (backup books held next to the library, about 2–3× the
+data) — the app asks before opening a set larger than 1.5 GB combined, and has not been exercised past 1 GB.
+
 ## D-023 · Automatic import: one recovery file per session, a write-ahead journal, and rollback by id — 2026-12-05
 
 **Why.** Manual batch review (D-022) works, but a long selection costs a recovery download, a

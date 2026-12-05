@@ -1,10 +1,24 @@
 # Status
 
 **Branch:** `claude/library-manager` · **Base:** `main` at `a2926cd`
-**Updated:** 2026-12-02 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
+**Updated:** 2026-12-05 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v27.
+the previously approved version. `CACHE_VERSION` is v30.
+
+## D-024 — large-library backups (2026-12-05)
+
+A real-device import of 241 files on Brave/Windows succeeded (165 books saved on the new storage), after which
+**Backup all failed**: `RangeError: Invalid string length` in `JSON.stringify` (V8's string limit is 536,870,888
+characters; the library was larger). Redesigned and built, **decision recorded first in [DECISIONS.md D-024](DECISIONS.md)**:
+a backup is one file or a **set of ordinary v1 files with a per-book SHA-256 trailer**, written and read as bytes
+(`js/backup.js`), never as one string; every part is read back and compared before download; Import, Compare, Check a
+backup and every recovery file use the same engine; a damaged or tampered file cannot replace a library; downloads are
+paced to a Blob budget; large additions to the new storage are saved in several transactions.
+Verified in Node and **headless Chromium on Linux only** (the browser suite `backup.browser.js`; a 640 MB and a
+1 GB library through the app; 700 MB and 1.1 GB in Node). **Not verified on Brave/Windows or the iPad** — see
+[DEVICE_TESTING.md §L](DEVICE_TESTING.md#l-large-backups-and-restores-on-brave-windows-and-the-ipad). The manifest
+CSV/JSON download failure is **not reproduced** (D-024 addendum): downloads now report failures visibly.
 
 ## Start here (for a fresh session)
 
@@ -19,7 +33,7 @@ separate-record storage (S1, **off by default**, `?storage=v2`), device-testing 
 **The footnote/caret bug is fixed for a collapsed caret on the iPad (repair 2, Run 3);
 selected-word insertion and the other editor checks are still to confirm there.**
 `node tests/run-all.js` (see CLAUDE.md for the
-Playwright path) passes **21 suites** (Chromium only); `--scale` adds the 156 MB suites.
+Playwright path) passes **23 suites** (Chromium only); `--scale` adds the 156 MB suites.
 
 **Hard gates, do not cross without the owner:**
 - **S2** (migrating an existing library to the new storage): needs explicit approval *and*
