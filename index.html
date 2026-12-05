@@ -2,10 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<!-- Second line of defence against script hidden in imported chapter HTML (see D-016).
+     No inline script or inline event handler may run, nothing may be framed or
+     embedded, and the page may only talk to its own origin. Images may only be
+     embedded (data:) or in-page (blob:): a remote picture in
+     imported content is not fetched (D-018), so opening a chapter never tells
+     a stranger's server that you did. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Rebel Archives — Writing Studio</title>
 <meta name="description" content="A personal, distraction-free book writing studio. Your manuscripts live in your browser.">
-<link rel="icon" href="icons/icon-192.png">
+<!-- Embedded, not a file: the page policy allows images only from data: and blob: (D-018), so a same-origin icon file is refused over http(s). -->
+<link rel="icon" type="image/png" href="data:image/png;base64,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">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#33523f">
@@ -17,22 +25,30 @@
 <div id="view-library" class="view" hidden>
   <header class="library-header">
     <div class="library-header-inner">
-      <h1 class="brand"><span class="brand-mark">✒️</span> Rebel Archives <span class="brand-sub">Writing Studio</span></h1>
+      <h1 class="brand"><span class="brand-mark">✒️</span> Rebel Archives <span class="brand-sub">Writing Studio</span>
+        <span id="storage-badge" class="storage-badge" title="This library is stored as separate records in the experimental new storage" hidden>new storage · experimental</span></h1>
       <div class="library-actions">
         <input id="library-search" class="library-search" type="search" autocomplete="off"
                placeholder="Search books…" aria-label="Search books by title or author">
-        <button id="btn-import" class="btn btn-ghost" title="Import a backup, or a Markdown / text / HTML file as a new book">Import</button>
-        <button id="btn-backup" class="btn btn-ghost" title="Download all books as a JSON backup">Backup all</button>
+        <button id="btn-compare" class="btn btn-ghost" title="Compare this library with a backup file, without changing anything">Compare</button>
+        <button id="btn-import" class="btn btn-ghost" title="Import a backup, or one or several Markdown / text / HTML files as new books">Import</button>
+        <button id="btn-backup" class="btn btn-ghost" title="Download all books as a backup (one file, or a set of files for a large library)">Backup all</button>
         <button id="btn-theme-lib" class="btn btn-icon" title="Toggle light/dark theme">◐</button>
       </div>
     </div>
   </header>
   <main class="library-main">
-    <p class="library-tagline">Your manuscripts, stored privately in this browser.</p>
+    <div id="storage-notice" class="storage-notice" role="status" hidden></div>
+    <div id="import-notice" class="import-notice" role="status" hidden></div>
+    <p class="library-tagline">Your manuscripts, stored privately in this browser.
+      <button id="btn-import-history" class="link-btn" type="button" hidden title="Past and interrupted imports: resume, report, or roll back">Import history</button></p>
     <div id="book-grid" class="book-grid"></div>
   </main>
   <!-- No accept filter: iOS greys out .json files when one is set. -->
-  <input type="file" id="import-file" hidden>
+  <input type="file" id="import-file" hidden multiple>
+  <input type="file" id="compare-file" hidden multiple>
+  <input type="file" id="backup-check-file" hidden multiple accept=".json,application/json">
+  <input type="file" id="resume-file" hidden multiple>
 </div>
 
 <!-- ========== EDITOR VIEW ========== -->
@@ -162,6 +178,82 @@
   <button id="btn-exit-focus" class="exit-focus" title="Exit focus mode (Esc)" hidden>Exit focus</button>
 </div>
 
+<!-- ========== COMPARISON REPORT (read only) ========== -->
+<div id="compare-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="compare-title">
+    <h2 class="modal-title" id="compare-title">Library comparison</h2>
+    <p class="compare-note">Nothing is changed by this view. It only reports how the two libraries relate.</p>
+    <div id="compare-body" class="compare-body"></div>
+    <div class="modal-actions">
+      <button id="compare-save" class="btn" type="button">Save report</button>
+      <span class="modal-spacer"></span>
+      <button id="compare-close" class="btn btn-primary" type="button">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== IMPORT (preview, then confirm) ========== -->
+<div id="import-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="import-title">
+    <h2 class="modal-title" id="import-title">Import</h2>
+    <div id="import-body" class="import-body"></div>
+    <p id="import-status" class="import-status" role="status" aria-live="polite"></p>
+    <div class="modal-actions">
+      <span class="modal-spacer"></span>
+      <button id="import-cancel" class="btn" type="button">Cancel</button>
+      <button id="import-apply" class="btn btn-primary" type="button" disabled>Import</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== BACKUP ALL ========== -->
+<div id="backup-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="backup-title">
+    <h2 class="modal-title" id="backup-title">Backup all</h2>
+    <div id="backup-body" class="import-body"></div>
+    <div class="modal-actions">
+      <span class="modal-spacer"></span>
+      <button id="backup-check" class="btn" type="button">Check a backup…</button>
+      <button id="backup-close" class="btn" type="button">Close</button>
+      <button id="backup-go" class="btn btn-primary" type="button">Start backup</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== AUTOMATIC IMPORT ========== -->
+<div id="auto-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="auto-title">
+    <h2 class="modal-title" id="auto-title">Automatic import</h2>
+    <div id="auto-bar" class="goal-bar" role="progressbar" aria-valuemin="0" aria-valuenow="0" aria-label="Files done"><div id="auto-fill" class="goal-fill"></div></div>
+    <p id="auto-state" class="auto-state" role="status" aria-live="polite"></p>
+    <p id="auto-file" class="progress-file"></p>
+    <p id="auto-counts" class="compare-sub"></p>
+    <div id="auto-attention" class="auto-attention" hidden></div>
+    <p class="compare-sub">Everything stays on this device. Each batch is saved on its own, so anything already saved stays saved if you pause, cancel or close this window. Your original files are never changed.</p>
+    <div class="modal-actions">
+      <span class="modal-spacer"></span>
+      <button id="auto-leave" class="btn" type="button" hidden>Close, continue later</button>
+      <button id="auto-cancel" class="btn" type="button">Cancel</button>
+      <button id="auto-pause" class="btn btn-primary" type="button">Pause</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== WORD IMPORT PROGRESS ========== -->
+<div id="progress-modal" class="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="progress-title">
+    <h2 class="modal-title" id="progress-title">Reading Word documents</h2>
+    <div id="progress-bar" class="goal-bar" role="progressbar" aria-valuemin="0" aria-valuenow="0" aria-label="Files read"><div id="progress-fill" class="goal-fill"></div></div>
+    <p id="progress-file" class="progress-file" role="status" aria-live="polite"></p>
+    <p id="progress-counts" class="compare-sub"></p>
+    <p class="compare-sub">Everything stays on this device. Nothing is saved until you confirm on the next screen, and your original files are never changed.</p>
+    <div class="modal-actions">
+      <span class="modal-spacer"></span>
+      <button id="progress-cancel" class="btn" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <!-- ========== NOTE EDITOR ========== -->
 <div id="note-modal" class="modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
@@ -178,6 +270,16 @@
   </div>
 </div>
 
+<script src="js/compare.js"></script>
+<script src="js/merge.js"></script>
+<script src="js/docx.js"></script>
+<script src="js/batch.js"></script>
+<script src="js/backup.js"></script>
+<script src="js/journal.js"></script>
+<script src="js/store.js"></script>
+<script src="js/storage-v2.js"></script>
+<script src="js/generations.js"></script>
+<script src="js/diag.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

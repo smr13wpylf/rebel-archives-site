@@ -1,0 +1,153 @@
+# Tasks
+
+Phased plan for the library management upgrade. Current state and test results
+are in [STATUS.md](STATUS.md); the reasoning behind the design is in
+[DECISIONS.md](DECISIONS.md).
+
+---
+
+# NEXT — owner verification on the iPad, then decide S2
+
+0000. **Next approval gate (recommended): D-025 P2 review, scoped.** L0 and P1 are built and green (headless Chromium on Linux only). Before P2, in
+   this order: (a) the owner uses the app on the Windows laptop as usual and says whether it opens and edits as before (L0 changes the shelf's counts and
+   start-up; P1 changes nothing visible); (b) a dedicated **Brave test profile** (never the research library) is set up for the real-device test; precise
+   instructions will be given when P2 has something to test there; (c) approve **P2 only for staged Restore into synthetic or test-profile libraries**
+   behind `?staged=1`, with activation in a real library requiring its own separate approval. D-026 L1 (catalogue read path) follows P2 as D-026
+   already orders. Not approved: P2, L1, S2, S4, deletion tooling, Phase 3 UI. Added to the roadmap this session: a future **provenance of text**
+   requirement (original writing / imported research / revisions / AI-generated, only where reliably identifiable) in [PHASE3_METADATA.md §7](PHASE3_METADATA.md).
+000. **Review D-025 / D-026 / Phase 3 proposals** (written 2026-12-05, **not implemented**): [DECISIONS.md D-025, D-026](DECISIONS.md), [PHASE3_METADATA.md](PHASE3_METADATA.md). Nothing in the storage layer may change until the owner approves D-025's phases.
+00. **Large backups on the real device** ([DEVICE_TESTING.md §L](DEVICE_TESTING.md#l-large-backups-and-restores-on-brave-windows-and-the-ipad), D-024). **Owner-reported done for generation**: Brave/Windows produced a five-part and then a nine-part >1 GB backup ([Run 4](DEVICE_TEST_RESULTS.md)). **Still open on the device:** run **Check a backup…** on the nine files; restore them into a *separate profile*; note any multiple-downloads prompt and the manifest-download message; the iPad. **Not established:** that a real backup restores, that the files verify independently, that the import converted the source documents faithfully. The staged restore is now designed as **D-025** (proposal).
+
+Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remains is
+**verification on real hardware and decisions**, in this order:
+
+0b. **Automatic import on the iPad** ([DEVICE_TESTING.md §K](DEVICE_TESTING.md#k-automatic-import-on-the-ipad)): one setup question, one recovery file, then many batches unattended; resume after the page is killed; rollback. Built and passing in Chromium (D-023); the iPad (file handles across many batches, backgrounding) is the open question.
+0a. **Batch import on the iPad** ([DEVICE_TESTING.md §J](DEVICE_TESTING.md#j-the-file-list-and-batches-on-the-ipad)): the file list, "Save batch and continue", duplicates. Built and passing in Chromium (D-022); the iPad is the open question.
+0. **Word import on the iPad** ([DEVICE_TESTING.md §I](DEVICE_TESTING.md#i-word-docx-import-on-the-ipad)):
+   one file, a batch of 10-20, then the 241. Built and passing in Chromium (D-020); the iPad
+   (Safari's unzip support, real Word-saved documents, memory) is the open question. Proposed next,
+   not built: **D-021**, several documents as chapters of one book.
+1. **Finish the manual editor checks on the iPad**: [DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)
+   has the status table. Confirmed so far (Run 3): a footnote lands at the tapped place for a
+   collapsed caret. **Next: a long-press-selected word**, then numbering between notes,
+   Cancel, the hardware shortcut, the other tools, a heading on a paragraph with a note, and
+   reload / Backup all / Import. If anything misbehaves, turn on `?diag=1` (§E0) and send the
+   saved log with where you tapped and where the result landed.
+1b. **Try bulk import on the iPad**: [DEVICE_TESTING.md §F](DEVICE_TESTING.md#f-bulk-import-on-the-ipad) (multi-select in the Files app is the part only the device can show).
+2. **Re-run the device check page (tool v2) on the iPad** at 91 and 156 MB, then "Find
+   the single-record limit" last. The iPad's *original-storage* one-edit time is the
+   missing number for deciding priority there. (Laptop v2 results are in
+   [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md).)
+3. **Manual application testing on the original storage** (DEVICE_TESTING.md **G**): restore
+   the 91 MB file, cancel, merge the 65 MB file, re-merge, recovery file, undo by restore.
+   (B and C cover the experimental storage and are optional now.) Do G before touching real libraries.
+4. **HTTPS + offline** (DEVICE_TESTING.md **H**). There is no deployed preview of this branch
+   (Pages deploys `main` only): use a tunnel to the test server, or ask for an approved deploy.
+   Container-side check done (127.0.0.1, Chromium). Check the Home Screen icon (D-018 addendum).
+5. **Only then** decide **S2** (migrating an existing library). Needs explicit approval
+   and a good result from 1-4. **Do not start it before both.**
+
+Planning: **S3 (lazy loading)** now has two motivations: iPad memory and
+the ~6× slower library reconstruction at start-up measured on the laptop; **proposed in
+[D-026](DECISIONS.md)** (phases L0–L4, with measured baselines), not built. S4 (image
+deduplication) needs its own approval. Phase 3 (book metadata): schema and UI **proposed in
+[PHASE3_METADATA.md](PHASE3_METADATA.md)**, to start after the storage protections it lists
+(D-025 P1, D-026 L1); remember `sanitizeBook()`.
+
+Optional, not blocking: the exact cause of 170 MB single records being accepted on the
+owner's devices (D-014); rebuilding footnotes on Markdown/HTML import (D-019).
+
+---
+
+# Plan
+
+## Phase 1 — Documentation and data protection — **done**
+
+Deploy allowlist · `.gitignore` · README corrected to IndexedDB · `CLAUDE.md`,
+`AGENTS.md`, `docs/` · measured at 91 MB.
+
+## Phase 2 — Library Manager — **in progress**
+
+Let any user consolidate two compatible libraries without losing or silently
+overwriting anything. No library is the master by default.
+
+- **2.1 Comparison (read-only)** — **done**. Engine, report, 38 engine tests,
+  15 browser checks.
+- **2.2a Import modes, selective import, recovery** — **done**. Import dialog,
+  recovery file confirmed by the person, atomic commit, 40 browser checks.
+- **Security fix (D-016)** — **done**. Imported HTML can no longer run script.
+- **Editor caret and footnotes (D-019)** — **fixed on the iPad for a collapsed caret** (Run 3); selected-word and the other editor checks to confirm. Diagnostics (`?diag=1`) kept.
+- **Storage S0 + S1** — **done**, off by default (D-017). S2 and S4 gated.
+- **2.2b Merge and restore** — **done**. Chapter-level merge with previews and
+  repeatability, restore behind four gates, 198 quick checks plus the 156 MB
+  suites. Surfaced the storage ceiling (D-014).
+  Merge selected books and chapters with per-conflict controls; restore an
+  entire library from backup preserving ids. Never auto-resolve by newer or
+  longer. Any id collision that forces a remap is recorded in the report and in
+  `DECISIONS.md`.
+
+## Phase 3 — Book metadata
+
+Optional, backward-compatible, absent by default: type · status · description ·
+primary category · secondary categories · tags · related books · research
+objectives · pinned · priority.
+
+User-defined vocabularies. Ships with suggested values for type (living
+research collection, source anthology, periodical journal, original manuscript,
+working draft, study notebook, reference volume, conversation archive,
+completed publication) and status (collecting, developing, writing, revising,
+complete, perpetual collection, on hold, archived), all editable; none fixed in
+code as the only options. Existing books stay unclassified until the user
+assigns metadata.
+
+**Must update `sanitizeBook()` in the same change** or every new field is
+dropped on import. Schema, validation, merge rules, UI and the order of work (what must exist in
+storage first) are proposed in [PHASE3_METADATA.md](PHASE3_METADATA.md).
+
+## Phase 4 — Bookshelf
+
+Metadata filters · sort controls · custom shelves and collections · pinned
+books · grid and list views · enhanced search · library statistics. Existing
+visual identity preserved; the writing interface stays distraction-free.
+
+## Phase 5 — External tool interchange
+
+A documented, versioned JSON interchange format any external tool can target
+(Mnemosyne is one such tool): source metadata, transcripts, source URLs, tags
+and categories, suggested destination books, analytical outputs, stable source
+identifiers. A Research Inbox for reviewing incoming material and assigning it
+to books. Nothing is written into an existing manuscript automatically. No
+cloud server, no API credentials in browser-side JavaScript. **The app stays
+fully functional without any external tool.**
+
+## Roadmap — more import formats and pictures (not started; none of it is built)
+
+- **PDF import.** Text-layer PDFs only at first (no OCR); page text to chapters. Needs a decision on
+  dependencies: a PDF reader is far larger than the Word converter, and the app has none. Until
+  then a PDF is listed as "planned", never as broken.
+- **EPUB import.** An EPUB is a zip of XHTML, so it can reuse `docx.js`'s zip reader and the HTML
+  cleaner; chapters follow the spine, the cover and title come from the package file.
+- **Pictures: cover assignment and an image collection** (D-022 proposal). Standalone PNG/JPG/JPEG/WebP
+  are recognised today and left alone. Proposed: a *cover* action per picture, never automatic; a
+  separate image store so pictures do not inflate the single library value; a name-match
+  *suggestion* only.
+- **Several documents as chapters of one book** (D-021).
+
+## Phase 6 — Performance and recovery
+
+Real-device testing on iPad · 91 MB import performance and Safari memory
+ceilings · IndexedDB transaction reliability and failed writes · storage
+persistence and eviction · recovery snapshots · exact image deduplication ·
+multiple tabs and conflicting saves. Only then decide whether per-book storage
+records are necessary.
+
+---
+
+## Standing constraints
+
+- No private library data in the repository, ever
+- No deployment to `main` without approval
+- No paid services, accounts, servers or runtime dependencies
+- No destructive migration without approval and a recovery backup
+- Preserve every working feature
+- Bump `CACHE_VERSION` in `sw.js` for any change to a published asset
