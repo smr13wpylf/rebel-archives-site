@@ -5526,6 +5526,16 @@
     var badge = $('#storage-badge');
     if (badge) badge.hidden = backend.name !== 'v2';
     if (backend.name !== 'v2') return;
+    /* D-025 P1: say, in words, what an interrupted restore or merge left behind. Read-only: it opens nothing for writing, creates
+       nothing, deletes nothing and offers no button; the staged copies themselves arrive in a later phase. Silent when there is
+       nothing to say, and it never replaces a notice that is already showing. */
+    if (window.RebelGenerations) {
+      window.RebelGenerations.inspect().then(function (r) {
+        var say = r.findings.filter(function (f) { return f.severity !== 'info'; });
+        if (!say.length || storageUI.notice) return;
+        setStorageNotice({ text: say.slice(0, 2).map(function (f) { return f.message; }).join(' ') + (say.length > 2 ? ' (' + (say.length - 2) + ' more.)' : '') });
+      }, function () { /* a look that failed says nothing */ });
+    }
     // The original database must not quietly grow a second library.
     peekLegacy(false).then(function (p) {
       if (!p.books) return;

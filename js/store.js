@@ -27,6 +27,14 @@
 
    Chapter ids need only be unique within their book (D-015), hence the
    compound key.
+
+   Chapters whose text has NOT been loaded (D-026, lazy loading; D-025 P1 lays the
+   protection first). A chapter can be represented by unloadedChapter(record): the
+   record's other fields, and a `content` that THROWS when read. The text is never
+   read as '' and never rewritten as ''. diff() keeps the stored record of such a
+   chapter exactly as it is, and refuses (throws) if anything else about it changed,
+   because the record could only be written by inventing its text. Assigning a string
+   to `content` is what loads it; from then on it is an ordinary chapter.
    ============================================================ */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -90,6 +98,43 @@
     return out;
   }
 
+  /* ---------------- chapters whose text is not loaded ---------------- */
+
+  var unloadedMarks = new WeakSet();
+
+  function isUnloaded(chapter) { return chapter !== null && typeof chapter === 'object' && unloadedMarks.has(chapter); }
+
+  /* `record` is a stored chapter record, or just its fields without the text. Every field keeps its position; `content`
+     is an accessor, so anything that walks the chapter (JSON.stringify, structuredClone, a naive copy, a word count)
+     fails loudly instead of seeing an empty chapter. */
+  function unloadedChapter(record) {
+    if (!isObject(record) || !isId(record.id)) throw StoreError('An unloaded chapter needs the stored record\'s fields, including its id.', 'unloaded-bad');
+    var stub = {}, placed = false;
+    function placeContent() {
+      placed = true;
+      Object.defineProperty(stub, 'content', {
+        enumerable: true, configurable: true,
+        get: function () {
+          var e = new Error('The text of chapter ' + record.id + ' has not been loaded. It was not read as empty and was not changed.');
+          e.name = 'UnloadedContentError';
+          throw e;
+        },
+        set: function (v) {
+          if (typeof v !== 'string') throw StoreError('A chapter\'s text must be a string.', 'unloaded-bad');
+          Object.defineProperty(stub, 'content', { value: v, writable: true, enumerable: true, configurable: true });
+          unloadedMarks['delete'](stub);
+        }
+      });
+    }
+    Object.keys(record).forEach(function (k) {
+      if (k === 'content') placeContent();
+      else setOwn(stub, k, record[k]);
+    });
+    if (!placed) placeContent();
+    unloadedMarks.add(stub);
+    return stub;
+  }
+
   function metaOf(library) {
     return withKey(library, 'books', library.books.map(function (b) { return b.id; }));
   }
@@ -103,7 +148,10 @@
     var books = [], chapters = [];
     library.books.forEach(function (b) {
       books.push({ key: b.id, value: bookRecordOf(b) });
-      b.chapters.forEach(function (c) { chapters.push({ key: [b.id, c.id], value: c }); });
+      b.chapters.forEach(function (c) {
+        if (isUnloaded(c)) throw StoreError('A chapter whose text has not been loaded cannot be written as a new record (' + b.id + '/' + c.id + ').', 'unloaded-new');
+        chapters.push({ key: [b.id, c.id], value: c });
+      });
     });
     return { meta: metaOf(library), books: books, chapters: chapters };
   }
@@ -178,6 +226,23 @@
     return true;
   }
 
+  /* Like sameAsSnap, for a chapter whose text is not loaded: every field except `content` (which must not be read). */
+  function sameAsSnapExceptContent(snap, rec) {
+    var keys = Object.keys(rec);
+    if (!snap || keys.length !== snap.keys.length) return false;
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i] !== snap.keys[i]) return false;
+      if (keys[i] === 'content') continue;
+      var v = rec[keys[i]], s = snap.vals[i];
+      if (v !== null && typeof v === 'object') {
+        if (s.json === undefined || JSON.stringify(v) !== s.json) return false;
+      } else if (s.json !== undefined || s.p !== v) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function clone(v) {
     if (v === null || typeof v !== 'object') return v;
     return typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v));
@@ -222,6 +287,14 @@
       var nextChapters = next.chapters[b.id] = Object.create(null);
       b.chapters.forEach(function (c) {
         var was = oldChapters[c.id];
+        if (isUnloaded(c)) {
+          // Never read, never written: the stored record stays exactly as it is. If it is not there, or anything else about
+          // the chapter was changed, the only way to write it would be to invent its text, so refuse.
+          if (!was) throw StoreError('A chapter whose text has not been loaded has no stored record to keep (' + b.id + '/' + c.id + ').', 'unloaded-new');
+          if (!sameAsSnapExceptContent(was, c)) throw StoreError('A chapter whose text has not been loaded was changed (' + b.id + '/' + c.id + '). Load it first, so its text is written with the change.', 'unloaded-changed');
+          nextChapters[c.id] = was;
+          return;
+        }
         if (was && sameAsSnap(was, c)) nextChapters[c.id] = was;
         else { nextChapters[c.id] = snapOf(c); bytes += approxBytes(c); puts.push({ store: 'chapters', key: [b.id, c.id], value: frozenCopy(c) }); }
       });
@@ -250,6 +323,8 @@
     join: join,
     orphansOf: orphansOf,
     diff: diff,
-    shadowOf: shadowOf
+    shadowOf: shadowOf,
+    unloadedChapter: unloadedChapter,
+    isUnloaded: isUnloaded
   };
 }));

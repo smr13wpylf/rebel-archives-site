@@ -205,5 +205,64 @@ console.log('\n-- one edit writes one record, however big the library --');
   check('a single edit in a library with a 200 KB photo writes only that chapter', d.puts.length === 1 && d.puts[0].store === 'chapters' && d.stats.bytes > 200000 && d.stats.bytes < 250000, JSON.stringify(d.stats));
 }
 
+console.log('\n-- chapters whose text is not loaded are never read as empty and never rewritten (D-025 P1, for D-026) --');
+{
+  const lib = copy(hostile.legitLibrary), pristine = copy(hostile.legitLibrary);
+  const sh = S.shadowOf(lib);
+  const lazy = copy(lib), original = lib.books[0].chapters[3];
+  lazy.books[0].chapters[3] = S.unloadedChapter(original);
+  const stub = lazy.books[0].chapters[3];
+  check('a stand-in keeps every field and its position, text last or wherever it was', Object.keys(stub).join() === Object.keys(original).join(), Object.keys(stub).join());
+  check('and is marked unloaded', S.isUnloaded(stub) && !S.isUnloaded(original));
+  let err = null; try { void stub.content; } catch (e) { err = e; }
+  check('reading its text throws, it does not return \'\'', err && err.name === 'UnloadedContentError', String(err));
+  err = null; try { JSON.stringify(stub); } catch (e) { err = e; }
+  check('so does serialising it (a backup cannot silently write an empty chapter)', err && err.name === 'UnloadedContentError', String(err));
+  err = null; try { structuredClone(stub); } catch (e) { err = e; }
+  check('and copying it', err !== null);
+
+  const none = S.diff(sh, lazy);
+  check('an unchanged library with an unloaded chapter writes nothing at all', none.puts.length === 0 && none.deletes.length === 0, JSON.stringify(none.stats));
+  check('and its stored record stays in the next shadow', none.next.chapters[lib.books[0].id][original.id] === sh.chapters[lib.books[0].id][original.id]);
+
+  lazy.books[0].title = lazy.books[0].title + ' (renamed)';
+  const hdr = S.diff(sh, lazy);
+  check('a book header edit beside an unloaded chapter writes the book record only', hdr.puts.length === 1 && hdr.puts[0].store === 'books' && hdr.deletes.length === 0, JSON.stringify(hdr.puts.map(p => p.store)));
+  check('without ever reading the unloaded text (the diff above did not throw)', hdr.puts[0].key === lib.books[0].id);
+
+  const moved = copy(lib); moved.books[0].chapters.push(moved.books[0].chapters.shift());
+  moved.books[0].chapters[moved.books[0].chapters.length - 1] = S.unloadedChapter(lib.books[0].chapters[0]);
+  const reorder = S.diff(sh, moved);
+  check('reordering chapters, one of them unloaded, writes the book record and no chapter', reorder.puts.every(p => p.store === 'books') && reorder.puts.length === 1, JSON.stringify(reorder.puts.map(p => p.store)));
+
+  const dropped = copy(lib); dropped.books[0].chapters.splice(3, 1);       // (a copy of a library holding stand-ins cannot be made: that is the point)
+  dropped.books[0].chapters = dropped.books[0].chapters.map((c, i) => i === 2 ? S.unloadedChapter(c) : c);
+  const del = S.diff(sh, dropped);
+  check('removing an unloaded chapter deletes its record without loading it', del.deletes.length === 1 && del.deletes[0].store === 'chapters' && del.deletes[0].key[1] === original.id, JSON.stringify(del.deletes));
+
+  const renamed = copy(lib); renamed.books[0].chapters[3] = S.unloadedChapter(original); renamed.books[0].chapters[3].title = 'Changed title';
+  err = null; try { S.diff(sh, renamed); } catch (e) { err = e; }
+  check('changing a field of an unloaded chapter is REFUSED (its record could only be written by inventing its text)', err && err.code === 'unloaded-changed', String(err));
+
+  const orphan = copy(lib); orphan.books[0].chapters.push(S.unloadedChapter({ id: 'never-stored', title: 'x', content: 'x' }));
+  err = null; try { S.diff(sh, orphan); } catch (e) { err = e; }
+  check('an unloaded chapter with no stored record is refused, not created empty', err && err.code === 'unloaded-new', String(err));
+  err = null; try { S.shadowOf(orphan); } catch (e) { err = e; }
+  check('also when there is no shadow at all', err && err.code === 'unloaded-new', String(err));
+  err = null; try { S.split(lazy); } catch (e) { err = e; }
+  check('and split() will not turn one into a record', err && err.code === 'unloaded-new', String(err));
+
+  const loaded = copy(lib); loaded.books[0].chapters[3] = S.unloadedChapter(original);
+  loaded.books[0].chapters[3].content = original.content;            // loading = assigning the text
+  check('assigning the text loads it: it is an ordinary chapter again', !S.isUnloaded(loaded.books[0].chapters[3]) && loaded.books[0].chapters[3].content === original.content);
+  check('unchanged text after loading is still not rewritten', S.diff(sh, loaded).puts.filter(p => p.store === 'chapters').length === 0);
+  loaded.books[0].chapters[3].content += '<p>edited</p>';
+  const edited = S.diff(sh, loaded).puts.filter(p => p.store === 'chapters');
+  check('edited text after loading is written, once', edited.length === 1 && edited[0].value.content === original.content + '<p>edited</p>');
+  err = null; try { S.unloadedChapter(original).content = 42; } catch (e) { err = e; }
+  check('only a string can be assigned as text', err && err.code === 'unloaded-bad', String(err));
+  check('the inputs were not modified by any of this', same(lib, pristine) === null);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -10,6 +10,7 @@ const suites = [
   ['node', 'compare.test.js'],
   ['node', 'merge.test.js'],
   ['node', 'store.test.js'],
+  ['node', 'generations.test.js'],
   ['node', 'batch.test.js'],
   ['node', 'backup.test.js'],
   ['node', 'device/serve.test.js'],
@@ -29,6 +30,7 @@ const suites = [
   ['browser', 'browser/storage-v2.browser.js'],
   ['browser', 'browser/l0.browser.js'],
   ['browser', 'browser/l0-progress.browser.js'],
+  ['browser', 'browser/generations.browser.js'],
   ['browser', 'browser/privacy.browser.js'],
   ['browser', 'browser/service-worker.browser.js'],
   ['browser', 'browser/device-check.browser.js']
