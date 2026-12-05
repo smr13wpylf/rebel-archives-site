@@ -12,7 +12,8 @@ function read(dir) {
     const o = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); const list = Array.isArray(o) ? o : o.books;
     for (const bk of list) {
       const { lastTotalWords, ...rest } = bk;
-      books.set(bk.id, { hash: crypto.createHash('sha256').update(JSON.stringify(rest)).digest('hex'), last: lastTotalWords, recount: bk.chapters.reduce((n, c) => n + words(c.content), 0), updatedAt: bk.updatedAt, chapters: bk.chapters.length });
+      const fh = {}; Object.keys(rest).forEach(k => { fh[k] = k === 'chapters' ? rest.chapters.map(c => crypto.createHash('sha1').update(JSON.stringify(c)).digest('hex').slice(0, 10)).join() : crypto.createHash('sha1').update(JSON.stringify(rest[k])).digest('hex').slice(0, 10); });
+      books.set(bk.id, { fh, hash: crypto.createHash('sha256').update(JSON.stringify(rest)).digest('hex'), last: lastTotalWords, recount: bk.chapters.reduce((n, c) => n + words(c.content), 0), updatedAt: bk.updatedAt, chapters: bk.chapters.length });
     }
   }
   return { books, files: files.length };
@@ -21,7 +22,7 @@ const A = read(a), B = read(b);
 let same = 0, differ = 0, onlyA = 0, onlyB = 0, countChanged = 0, countRight = 0, countWrongInAfter = 0, beforeWrong = 0;
 for (const [id, x] of A.books) {
   const y = B.books.get(id); if (!y) { onlyA++; continue; }
-  x.hash === y.hash ? same++ : differ++;
+  if (x.hash === y.hash) same++; else { differ++; const keys = new Set(Object.keys(x.fh).concat(Object.keys(y.fh))); const d = []; keys.forEach(k => { if (x.fh[k] !== y.fh[k]) d.push(k); }); (globalThis.__diffs = globalThis.__diffs || []).push({ id, fields: d, values: d.filter(k => k !== 'chapters').map(k => k) }); }
   if (x.last !== y.last) { countChanged++; if (y.last === y.recount) countRight++; }
   if (y.last !== y.recount) countWrongInAfter++;
   if (x.last !== x.recount) beforeWrong++;
@@ -29,4 +30,5 @@ for (const [id, x] of A.books) {
 for (const id of B.books.keys()) if (!A.books.has(id)) onlyB++;
 console.log(JSON.stringify({ filesBefore: A.files, filesAfter: B.files, booksBefore: A.books.size, booksAfter: B.books.size, identicalApartFromCount: same, differInOtherWays: differ, onlyInBefore: onlyA, onlyInAfter: onlyB,
   booksWhoseCountWasStaleBefore: beforeWrong, lastTotalWordsChanged: countChanged, changedAndEqualToIndependentRecount: countRight, booksStillWrongAfter: countWrongInAfter }));
+if (globalThis.__diffs) console.log('DIFFERING BOOKS ' + JSON.stringify(globalThis.__diffs.slice(0, 10)));
 process.exit(differ || onlyA || onlyB || countChanged !== countRight || countWrongInAfter ? 1 : 0);
