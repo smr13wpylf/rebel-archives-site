@@ -182,6 +182,10 @@ const readFile = async (file, onBook) => { const s = fdSource(file); try { retur
   await page.click('#backup-close');
 
   H.section('opening a set: missing, duplicate and foreign parts are named, nothing is written');
+  // The fixture's recorded word counts are stale, so the background pass (D-026 L0) saves corrections once, shortly after
+  // start-up. That is a legitimate write by design; this check is about what OPENING A BAD SET writes, so it starts from after it.
+  await page.waitForFunction(() => document.querySelector('#book-grid').getAttribute('data-recount') === 'done', null, { timeout: 60000 });
+  await page.waitForTimeout(800);
   const storedBefore = JSON.stringify((await t.readV2()).control);
   const seenDialogs = () => t.dialogs.length;
   const tryOpen = async list => { const n = seenDialogs(); await page.setInputFiles('#import-file', list); for (let i = 0; i < 1200 && t.dialogs.length === n && !(await t.modalOpen()); i++) await page.waitForTimeout(100); return t.dialogs[t.dialogs.length - 1] || ''; };

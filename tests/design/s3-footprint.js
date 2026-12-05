@@ -1,13 +1,18 @@
 /* S3 / D-026 measurement: how much of a library the CURRENT app holds in memory in each situation, on the new storage, for
    synthetic libraries shaped like the owner-reported inventory (650 books, ~9,000 chapters, images fill the rest).
    Nothing here changes the app. Headless Chromium on Linux: sizes and times are for THIS browser, not Brave/Windows or iPad.
-     NODE_PATH=$(npm root -g) node tests/design/s3-footprint.js --mb 500 [--skip-backup] [--skip-compare]            */
+     NODE_PATH=$(npm root -g) node tests/design/s3-footprint.js --mb 500 [--skip-backup] [--skip-compare]
+   Options added for D-026 L0 (before/after): --repo DIR measures the app in another checkout (e.g. a git worktree of an earlier
+   commit) with THIS harness; --keep DIR keeps the Backup-all files there; start-up is now reported twice (time to the first card,
+   and DOMParser calls at that instant), and when the app has a background recount pass (data-recount) its duration, DOMParser
+   calls, long tasks and the longest gap between animation frames while it ran are reported.                                    */
 const fs = require('fs'), os = require('os'), path = require('path');
 const { chromium } = require('playwright');
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i < 0 ? d : (process.argv[i + 1] && !/^--/.test(process.argv[i + 1]) ? process.argv[i + 1] : true); };
 const MB = Number(arg('mb', 500)), SKIP_BACKUP = !!arg('skip-backup', false), SKIP_COMPARE = !!arg('skip-compare', false), SKIP_IMPORT = !!arg('skip-import', false);
-const REPO = path.resolve(__dirname, '..', '..');
-const SHAPE = fs.readFileSync(path.join(__dirname, 'shape.js'), 'utf8');
+const REPO = path.resolve(arg('repo', path.join(__dirname, '..', '..')));
+const KEEP = arg('keep', null);
+const SHAPE = fs.readFileSync(path.join(__dirname, 'shape.js'), 'utf8');   // the harness's own shape, whichever checkout is measured
 const APP = 'file://' + path.join(REPO, 'index.html') + '?storage=v2';
 const out = o => console.log(JSON.stringify(o));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -16,6 +21,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's3-')), dl = fs.mkdtempSync(path.join(os.tmpdir(), 's3dl-'));
   const ctx = await chromium.launchPersistentContext(dir, { executablePath: process.env.CHROMIUM || '/opt/pw-browsers/chromium', args: ['--no-sandbox'], viewport: { width: 1100, height: 900 }, acceptDownloads: true });
   // Time spent in DOMParser: the app counts words by parsing chapter HTML (countWordsInHTML), including when it draws the library.
+  await ctx.addInitScript(() => {
+    window.__lt = { n: 0, max: 0, ms: 0 }; try { new PerformanceObserver(l => l.getEntries().forEach(e => { window.__lt.n++; window.__lt.ms += e.duration; window.__lt.max = Math.max(window.__lt.max, e.duration); })).observe({ entryTypes: ['longtask'] }); } catch (e) {}
+    window.__fg = { max: 0, last: 0, on: false }; (function loop(t) { if (window.__fg.on && window.__fg.last) window.__fg.max = Math.max(window.__fg.max, t - window.__fg.last); window.__fg.last = t; requestAnimationFrame(loop); })(0);
+  });
   await ctx.addInitScript(() => { const o = DOMParser.prototype.parseFromString; window.__parse = { n: 0, ms: 0 }; DOMParser.prototype.parseFromString = function () { const t = performance.now(); const r = o.apply(this, arguments); window.__parse.n++; window.__parse.ms += performance.now() - t; return r; }; });
   const page = ctx.pages()[0] || await ctx.newPage(); page.setDefaultTimeout(arg('dbg', false) ? 20000 : 3600000);
   const errors = []; page.on('pageerror', e => errors.push(String(e).slice(0, 200))); page.on('console', m => { if (m.type() === 'error' && !/manifest|icon-192|ERR_FAILED/.test(m.text())) errors.push(m.text().slice(0, 200)); });
@@ -41,8 +50,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.goto('about:blank'); await sleep(500);
   let pk = peak(), t0 = Date.now();
   await page.goto(APP); await page.waitForSelector('.book-card:not(.book-card-new)', { timeout: 3600000 });
-  const startMs = Date.now() - t0; const startPeak = await pk.end(); await sleep(1500);
-  out({ step: 'startup', ms: startMs, peakHeapMB: startPeak, heapAfterGC_MB: await heap(true), cards: await page.locator('.book-card:not(.book-card-new)').count(), domParserCalls: await page.evaluate(() => window.__parse.n), domParserMs: await page.evaluate(() => Math.round(window.__parse.ms)), note: 'whole library loaded and joined; storage shadow built' });
+  const startMs = Date.now() - t0; const atFirstCard = await page.evaluate(() => ({ parses: window.__parse.n, parseMs: Math.round(window.__parse.ms), longTasks: window.__lt.n, longTaskMaxMs: Math.round(window.__lt.max) }));
+  const startPeak = await pk.end(); await sleep(1000);
+  out({ step: 'startup', ms: startMs, peakHeapMB: startPeak, heapAfterGC_MB: await heap(true), cards: await page.locator('.book-card:not(.book-card-new)').count(), domParserCallsAtFirstCard: atFirstCard.parses, domParserMsAtFirstCard: atFirstCard.parseMs, longTasksAtFirstCard: atFirstCard.longTasks, longestTaskMsAtFirstCard: atFirstCard.longTaskMaxMs, note: 'whole library loaded and joined; storage shadow built' });
+  /* 1b. the background word-count pass, where the app has one */
+  const hasPass = await page.evaluate(() => document.querySelector('#book-grid').hasAttribute('data-recount'));
+  if (hasPass) {
+    await page.evaluate(() => { window.__lt0 = { n: window.__lt.n, ms: window.__lt.ms }; window.__fg.max = 0; window.__fg.on = true; });
+    const p0 = Date.now(), parsed0 = await page.evaluate(() => window.__parse.n); pk = peak();
+    await page.waitForFunction(() => document.querySelector('#book-grid').getAttribute('data-recount') === 'done', null, { timeout: 7200000 });
+    const passMs = Date.now() - p0, passPeak = await pk.end();
+    const r = await page.evaluate(() => { window.__fg.on = false; return { parses: window.__parse.n, parseMs: Math.round(window.__parse.ms), longTasks: window.__lt.n - window.__lt0.n, longTaskTotalMs: Math.round(window.__lt.ms - window.__lt0.ms), longestTaskMs: Math.round(window.__lt.max), maxFrameGapMs: Math.round(window.__fg.max) }; });
+    await sleep(3000);   // the corrections are saved at the end of the pass
+    out({ step: 'background word-count pass', ms: passMs, domParserCalls: r.parses - parsed0, domParserMs: r.parseMs, peakHeapMB: passPeak, longTasks: r.longTasks, longTaskTotalMs: r.longTaskTotalMs, longestTaskMs: r.longestTaskMs, maxFrameGapMs: r.maxFrameGapMs, heapAfterGC_MB: await heap(true), saveStatus: await page.locator('#save-status').innerText().catch(() => '') });
+  } else {
+    // the same window without a pass, for reference: what the page does on its own
+    await page.evaluate(() => { window.__fg.max = 0; window.__fg.on = true; }); await sleep(10000);
+    out({ step: 'idle reference (no background pass in this build)', maxFrameGapMs: Math.round(await page.evaluate(() => { window.__fg.on = false; return window.__fg.max; })), domParserCallsTotal: await page.evaluate(() => window.__parse.n), domParserMsTotal: await page.evaluate(() => Math.round(window.__parse.ms)) });
+  }
 
   /* 2. library search (title/author only in the current app) */
   t0 = Date.now(); await page.fill('#library-search', 'Synthetic book A12'); await sleep(300);
@@ -76,6 +101,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await page.waitForFunction(() => /done|failed/.test(document.querySelector('#backup-title').textContent), null, { timeout: 3600000 });
     const ms = Date.now() - t0, pkMax = await pk.end(); const state = await page.locator('#backup-title').innerText();
     for (const d of got) { const f = path.join(dl, d.suggestedFilename()); await d.saveAs(f); files.push(f); }
+    if (KEEP) { fs.mkdirSync(KEEP, { recursive: true }); files.forEach(f => fs.copyFileSync(f, path.join(KEEP, path.basename(f)))); }
     await page.click('#backup-close');
     out({ step: 'backup all', ms, peakHeapMB: pkMax, state, files: files.length, bytes: files.reduce((n, f) => n + fs.statSync(f).size, 0), heapAfterGC_MB: await heap(true) });
   }

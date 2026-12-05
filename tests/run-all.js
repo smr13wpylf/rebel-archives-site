@@ -27,6 +27,7 @@ const suites = [
   ['browser', 'browser/diag.browser.js'],
   ['browser', 'browser/storage-legacy.browser.js'],
   ['browser', 'browser/storage-v2.browser.js'],
+  ['browser', 'browser/l0.browser.js'],
   ['browser', 'browser/privacy.browser.js'],
   ['browser', 'browser/service-worker.browser.js'],
   ['browser', 'browser/device-check.browser.js']

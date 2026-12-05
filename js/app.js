@@ -297,35 +297,59 @@
     }).join('');
   }
 
-  var cleanCache = Object.create(null);
+  /* Both caches below are keyed by the chapter OBJECT, not its id (D-026 L0). They used to be keyed by id in a plain object
+     that nothing ever emptied: an import preview mints fresh ids for every chapter it reads, so each cancelled import left
+     the whole file's text pinned in memory (measured: the retained heap equalled the file, and the heap snapshot's retainer
+     path ended at wordCountCache). A WeakMap entry lives exactly as long as its chapter does. Chapter ids are also only
+     unique within a book (D-015), so an id key made chapters of different books evict each other. */
+  var cleanCache = new WeakMap();
 
   /* Cleaned HTML of a chapter, remembered until its text changes, so searching
      a whole book does not re-parse every chapter on every keystroke. */
   function safeChapterHTML(ch) {
     var html = ch.content || '';
-    var hit = cleanCache[ch.id];
+    var hit = cleanCache.get(ch);
     if (hit && hit.html === html) return hit.clean;
     var clean = cleanHTML(html);
-    cleanCache[ch.id] = { html: html, clean: clean };
+    cleanCache.set(ch, { html: html, clean: clean });
     return clean;
   }
 
   /* Counting words means parsing a chapter's HTML, which is far too slow to
      repeat for every chapter on every keystroke. Each count is kept until
      that chapter's text actually changes. */
-  var wordCountCache = Object.create(null);
+  var wordCountCache = new WeakMap();
 
   function chapterWordCount(ch) {
-    var hit = wordCountCache[ch.id];
+    var hit = wordCountCache.get(ch);
     if (hit && hit.html === ch.content) return hit.words;
     var words = countWordsInHTML(ch.content);
-    wordCountCache[ch.id] = { html: ch.content, words: words };
+    wordCountCache.set(ch, { html: ch.content, words: words });
     return words;
   }
 
   function bookTotalWords(book) {
     var total = 0;
     for (var i = 0; i < book.chapters.length; i++) total += chapterWordCount(book.chapters[i]);
+    return total;
+  }
+
+  /* The count a book carries in its own record (kept up to date by every save of an edit), or null when it has none
+     that can be believed. Never parses anything: this is what the library cards print. It can be stale (a chapter
+     deleted, a book written by an older version); the background pass below finds and corrects those (D-026 L0). */
+  function recordedWords(book) {
+    var n = book.lastTotalWords;
+    return (typeof n === 'number' && isFinite(n) && n >= 0) ? n : null;
+  }
+
+  /* The exact total when every chapter's count is already known (nothing is parsed to find out), else null. */
+  function knownBookWords(book) {
+    var total = 0;
+    for (var i = 0; i < book.chapters.length; i++) {
+      var ch = book.chapters[i], hit = wordCountCache.get(ch);
+      if (!hit || hit.html !== ch.content) return null;
+      total += hit.words;
+    }
     return total;
   }
 
@@ -383,6 +407,8 @@
 
   function showLibrary() {
     flushSave();
+    var left = currentBookId && getBook(currentBookId);
+    if (left) recount.verified.delete(left);     // a chapter may have been deleted without its count being rewritten
     currentBookId = null;
     currentChapterId = null;
     document.body.classList.remove('focus-mode');
@@ -406,12 +432,22 @@
     if (!book.chapters.length) book.chapters.push(newChapter('Chapter 1'));
     selectChapter(book.chapters[0].id, true);
     renderChapterList();
+    recountOpenBook(book);
     updateCounters();
+    scheduleRecount();          // the rest of the shelf is counted in idle time when it is next shown
   }
 
   /* ---------------- Library rendering ---------------- */
 
+  var cardCounts = Object.create(null);   // book id -> the text node holding that card's "N chapters · N words"
+
+  function cardCountsText(book, words) {
+    var n = book.chapters.length;
+    return n + (n === 1 ? ' chapter · ' : ' chapters · ') + (words === null ? '…' : words.toLocaleString()) + ' words';
+  }
+
   function renderLibrary() {
+    cardCounts = Object.create(null);
     bookGrid.innerHTML = '';
     var stale = document.querySelector('.library-empty');
     if (stale) stale.remove();
@@ -487,9 +523,11 @@
 
       var meta = document.createElement('div');
       meta.className = 'book-card-meta';
-      var words = bookTotalWords(book);
-      meta.textContent = book.chapters.length + (book.chapters.length === 1 ? ' chapter · ' : ' chapters · ') +
-        words.toLocaleString() + ' words';
+      // The recorded count, not a recount: parsing every chapter of every book just to draw the shelf was most of
+      // start-up (D-026). A text node of its own so the background pass can correct it in place.
+      var counts = document.createTextNode(cardCountsText(book, recordedWords(book)));
+      cardCounts[book.id] = counts;
+      meta.appendChild(counts);
       var updated = document.createElement('div');
       updated.textContent = 'Edited ' + new Date(book.updatedAt).toLocaleDateString();
       meta.appendChild(updated);
@@ -518,6 +556,141 @@
 
       bookGrid.appendChild(card);
     });
+    scheduleRecount();
+  }
+
+  /* ---------------- Correcting word counts in the background (D-026 L0) ----------------
+     The cards print the count each book already carries (lastTotalWords), so drawing the shelf parses nothing. That count
+     can be wrong: a chapter deleted without a later edit, a book saved by an older version, a library made elsewhere.
+     This pass finds those and fixes them without getting in the way:
+
+       - It starts a moment after the library is on screen, works in the browser's idle time (requestIdleCallback, or small
+         timed slices where that is missing), and does one chapter at a time, so typing, scrolling and clicking are never
+         waiting on it. It only runs while the shelf is showing (or, in a book, for that book alone), and it stands aside
+         for any import, restore, merge or backup.
+       - It changes exactly one field, `lastTotalWords`, and only where the recount differs. Never `updatedAt` (it orders the
+         shelf), never a chapter, never daily progress: a correction is not words the person wrote today.
+       - A book is adopted only if its chapters are exactly the ones that were counted. If anything moved meanwhile, that book
+         is simply counted again.
+       - Corrections are saved in small groups (new storage) or once at the end (the original storage writes the whole
+         library every time), through the same persist() as any other change. */
+
+  var RECOUNT_FIRST_DELAY_MS = 1500, RECOUNT_RETRY_MS = 1500, RECOUNT_SLICE_MS = 8, RECOUNT_SAVE_EVERY = 100;
+  var recount = { timer: 0, idle: 0, started: false, queue: [], work: null, verified: new WeakSet(), corrected: 0, unsaved: 0, parsed: 0 };
+
+  function recountBlocked() {
+    return !!(pendingImport || importBusy || storageFailed || backend.name === 'blocked' ||
+      (backupView && backupView.running) || (autoModal && !autoModal.hidden) || (progressModal && !progressModal.hidden));
+  }
+
+  function recountWorkFor(book) {
+    var chs = book.chapters.slice();
+    return { book: book, chs: chs, texts: chs.map(function (c) { return c.content; }), i: 0, sum: 0 };
+  }
+
+  /* The next book to count. Books with no usable count first, then the shelf's own order (most recently worked on first),
+     so what the person is looking at is corrected first. In a book, only that book. */
+  function recountNext() {
+    if (currentBookId) {
+      var cur = getBook(currentBookId);
+      return cur && !recount.verified.has(cur) ? recountWorkFor(cur) : null;
+    }
+    while (recount.queue.length) {
+      var b = recount.queue.shift();
+      if (!recount.verified.has(b) && getBook(b.id) === b) return recountWorkFor(b);
+    }
+    return null;
+  }
+
+  function recountQueueBuild() {
+    recount.queue = db.books.filter(function (b) { return !recount.verified.has(b); }).sort(function (a, b) {
+      var an = recordedWords(a) === null ? 0 : 1, bn = recordedWords(b) === null ? 0 : 1;
+      return an - bn || (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+  }
+
+  /* Saved quietly: a corrected count is derived data. If this save is refused (another tab changed the library, the storage
+     is full) the person did nothing wrong and nothing of theirs is at stake, so there is no alert and no "Not saved"; the
+     corrections stay in memory and go out with the next real save, which reports a real problem in the usual way. */
+  function recountSaveCorrections() {
+    if (!recount.unsaved) return;
+    recount.unsaved = 0;
+    writeChain = writeChain.then(function () { return backend.save(db); }).catch(function () { /* see above */ });
+  }
+
+  /* Make the record's count equal a count that is known to be exact for the book as it is now. */
+  function recountApply(book, total) {
+    if (book.lastTotalWords !== total) {
+      book.lastTotalWords = total;
+      recount.corrected++; recount.unsaved++;
+      var node = cardCounts[book.id];
+      if (node) node.nodeValue = cardCountsText(book, total);
+      if (book.id === currentBookId) updateCounters();
+      if (recount.unsaved >= (backend.name === 'v2' ? RECOUNT_SAVE_EVERY : Infinity)) recountSaveCorrections();
+    }
+    recount.verified.add(book);
+  }
+
+  function recountAdopt(w) {
+    var book = w.book;
+    if (getBook(book.id) !== book) return;                                       // replaced or removed meanwhile
+    if (book.chapters.length !== w.chs.length) { return; }
+    for (var k = 0; k < w.chs.length; k++) if (book.chapters[k] !== w.chs[k] || w.chs[k].content !== w.texts[k]) return;
+    if (book.id === currentBookId && dirty) return;                              // the editor holds newer text than the record
+    recountApply(book, w.sum);
+  }
+
+  /* Opening a book already counts every chapter (the chapter list prints each one's words), so its record can be made exact
+     on the spot instead of waiting for idle time. Without this a first edit would be measured against a stale record and
+     credit the whole book as words written today. */
+  function recountOpenBook(book) {
+    var known = knownBookWords(book);
+    if (known !== null) recountApply(book, known);
+  }
+
+  function recountTick(deadline) {
+    recount.idle = 0; recount.timer = 0;
+    if (recountBlocked()) { recount.timer = setTimeout(recountTick, RECOUNT_RETRY_MS); return; }
+    var t0 = performance.now();
+    var budget = deadline && typeof deadline.timeRemaining === 'function' ? Math.max(4, deadline.timeRemaining() - 2) : RECOUNT_SLICE_MS;
+    while (performance.now() - t0 < budget) {
+      var w = recount.work || (recount.work = recountNext());
+      if (!w) { recountFinish(); return; }
+      if (w.i < w.chs.length) {
+        var before = wordCountCache.get(w.chs[w.i]);
+        w.sum += chapterWordCount(w.chs[w.i]);
+        if (!before || before.html !== w.chs[w.i].content) recount.parsed++;
+        w.i++;
+      }
+      if (w.i >= w.chs.length) { recount.work = null; recountAdopt(w); }
+    }
+    recountSchedule(0);
+  }
+
+  function recountFinish() {
+    recount.work = null;
+    recountSaveCorrections();
+    bookGrid.setAttribute('data-recount', 'done');
+  }
+
+  function recountSchedule(delay) {
+    if (recount.timer || recount.idle) return;
+    if (delay) recount.timer = setTimeout(recountTick, delay);
+    else if (window.requestIdleCallback) recount.idle = window.requestIdleCallback(recountTick, { timeout: 2000 });
+    else recount.timer = setTimeout(recountTick, 30);
+  }
+
+  /* Called whenever the shelf is drawn (and when a book is opened). Cheap when there is nothing to do. */
+  function scheduleRecount() {
+    if (!db) return;
+    if (!currentBookId) recountQueueBuild();
+    var open = currentBookId && getBook(currentBookId);
+    if (!recount.work && (open ? recount.verified.has(open) : !recount.queue.length)) { bookGrid.setAttribute('data-recount', 'done'); return; }
+    bookGrid.setAttribute('data-recount', 'running');
+    if (recount.timer || recount.idle) return;
+    var first = !recount.started;
+    recount.started = true;
+    recountSchedule(first ? RECOUNT_FIRST_DELAY_MS : 250);
   }
 
   /* ---------------- The caret, kept safe ----------------
@@ -1410,7 +1583,7 @@
     renderNotesPanel();
     renderChapterList();
     updateCounters();
-    setSaveStatus('Saved');
+    if (!storageFailed) setSaveStatus('Saved');      // opening a chapter must not hide that the last save failed
     // On a narrow screen the sidebar sits over the page: picking a chapter
     // means you want to read it, so get out of the way.
     if (narrowLayout()) closeSidebar();
@@ -1514,7 +1687,11 @@
     var chapterWords = countWordsInHTML(editor.innerHTML);
     chapterWordsEl.textContent = chapterWords.toLocaleString() + ' words in chapter';
 
-    var total = bookTotalWords(book);
+    // The exact total when every chapter has been counted; until then (the book was just opened and the idle-time pass
+    // has not reached it) the recorded total, which is right unless the record was stale. Nothing is parsed here but the
+    // chapter being edited.
+    var known = knownBookWords(book);
+    var total = known !== null ? known : (recordedWords(book) || 0);
     // While editing, the stored chapter lags the live editor; adjust with the live count.
     var storedCh = getChapter(book, currentChapterId);
     if (storedCh) total = total - chapterWordCount(storedCh) + chapterWords;
@@ -4972,9 +5149,12 @@
   var lastReport = null;
 
   $('#btn-compare').addEventListener('click', function () { $('#compare-file').click(); });
-  $('#compare-close').addEventListener('click', function () { compareModal.hidden = true; });
+  // Closing the dialog lets go of the report and what was drawn from it; "Save report" is a button of this dialog, so
+  // nothing that can still be asked for needs it.
+  function closeCompare() { compareModal.hidden = true; lastReport = null; compareBody.innerHTML = ''; }
+  $('#compare-close').addEventListener('click', closeCompare);
   compareModal.addEventListener('mousedown', function (e) {
-    if (e.target === compareModal) compareModal.hidden = true;
+    if (e.target === compareModal) closeCompare();
   });
 
   $('#compare-file').addEventListener('change', function () {
@@ -4991,10 +5171,16 @@
         return;
       }
       try {
-        lastReport = RebelCompare.compareLibraries(db, other, { leftName: 'This device', rightName: label });
+        // The engine's report carries every chapter of both sides (it compares text), which for the file's side is a
+        // second copy of the manuscripts. Nothing on screen or in "Save report" uses it, so only the content-free copy is
+        // kept, and the file's books are let go as soon as the comparison is done (D-026 L0: they used to stay for the
+        // life of the page).
+        lastReport = stripReportContent(RebelCompare.compareLibraries(db, other, { leftName: 'This device', rightName: label }));
       } catch (e) {
         alert('Could not compare that file: ' + e.message);
         return;
+      } finally {
+        other = null; res = null;
       }
       renderCompareReport(lastReport);
       compareModal.hidden = false;
@@ -5010,7 +5196,7 @@
   $('#compare-save').addEventListener('click', function () {
     if (!lastReport) return;
     var text;
-    try { text = JSON.stringify(stripReportContent(lastReport), null, 2); }
+    try { text = JSON.stringify(lastReport, null, 2); }
     catch (e) { alert('The comparison report could not be saved (' + e.message + ').'); return; }
     download('library-comparison-' + todayKey() + '.json', 'application/json', text);
   });
