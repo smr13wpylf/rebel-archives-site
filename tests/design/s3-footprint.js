@@ -85,12 +85,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   }
 
   /* 4. one edit: what is written and how long the transaction takes */
-  await page.evaluate(() => { window.__w = []; const o = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, k) { window.__w.push({ s: this.name, n: v && typeof v === 'object' ? Object.keys(v).reduce((a, f) => a + (typeof v[f] === 'string' ? v[f].length : 0), 0) : 0 }); return o.apply(this, arguments); }; });
+  await page.evaluate(() => { window.__w = []; const o = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, k) { window.__w.push({ t: performance.now(), s: this.name, n: v && typeof v === 'object' ? Object.keys(v).reduce((a, f) => a + (typeof v[f] === 'string' ? v[f].length : 0), 0) : 0 }); return o.apply(this, arguments); }; });
   await page.locator('.book-card:not(.book-card-new)').nth(2).locator('.book-card-meta').click(); await page.waitForSelector('#editor'); await sleep(400);
-  await page.click('#editor'); t0 = Date.now(); await page.keyboard.type('x'); 
-  for (let i = 0; i < 200; i++) { const t = await page.evaluate(() => window.__w.length); if (t) break; await sleep(50); }
+  await page.click('#editor'); t0 = Date.now(); await page.keyboard.type('x'); let firstPutMs = null; 
+  for (let i = 0; i < 200; i++) { const t = await page.evaluate(() => window.__w.length); if (t) { firstPutMs = Date.now() - t0; break; } await sleep(50); }
+  // how long until the page says Saved (the transaction's oncomplete) and how many records the save wrote
+  await page.waitForFunction(() => /Saved/.test(document.querySelector('#save-status').textContent), null, { timeout: 120000 }); const savedMs = Date.now() - t0;
   await sleep(2500);
-  out({ step: 'one edit', puts: await page.evaluate(() => window.__w.slice(0, 6)), heapMB: await heap(true), saveStatus: await page.locator('#save-status').innerText().catch(() => '') });
+  out({ step: 'one edit', firstPutAfterMs: firstPutMs, savedAfterMs: savedMs, putCount: await page.evaluate(() => window.__w.length), putSpanMs: await page.evaluate(() => window.__w.length ? Math.round(window.__w[window.__w.length - 1].t - window.__w[0].t) : 0), putBytes: await page.evaluate(() => window.__w.reduce((n, x) => n + (x.n || 0), 0)), puts: await page.evaluate(() => window.__w.slice(0, 3).map(x => ({ s: x.s, n: x.n }))), heapMB: await heap(true), saveStatus: await page.locator('#save-status').innerText().catch(() => '') });
   await page.click('#btn-back'); await page.waitForSelector('.book-card');
 
   /* 5. export: Backup all */
