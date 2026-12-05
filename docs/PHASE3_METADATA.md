@@ -134,7 +134,62 @@ If the owner prefers to start classification earlier on the new storage, steps 1
 risk accepted would be that a bulk edit is one bounded transaction without the new operation lock. That is a decision for the
 owner, not assumed here.
 
-## 7. What this proposal does not decide
+## 6a. Requirements this puts on the shared storage access layer (from D-025 P1 and D-026 L0, 2026-12-05)
+
+Metadata and bulk classification are the first features whose writes touch **every book record** while chapter text is not
+needed. These are the properties the layer must have *before* they are built, and which P1/L0 already put in place or test:
+
+1. **Header-only writes with chapters not loaded.** A bulk edit must write book records without reading or rewriting a single chapter.
+   P1's `RebelStore.unloadedChapter()` stand-in makes this safe: an unloaded chapter can never be written as empty, never changed,
+   and never serialised into a backup (all three throw), so a catalogue-only library cannot silently lose text. L1 must hand the
+   metadata code books made of these stand-ins, not books with empty `content`.
+2. **A metadata write is not a writing event.** Classifying, tagging, pinning or renaming a term must not move `updatedAt` (it orders
+   the shelf), must not touch `dailyProgress`, and must not change `lastTotalWords`. L0 established this rule for word counts
+   (a correction is not words written today) and the validation suite (`l0-progress.browser.js`) pins it; metadata edits inherit it.
+3. **The catalogue carries `meta`.** Filters, the Unclassified view and the dashboards read per-book `meta` and counts without chapter
+   text (D-026 L1). No IndexedDB schema indexes are proposed: at 650–5,000 books the catalogue is small enough to filter in memory, and
+   an index would be a schema change.
+4. **Bulk writes run under the operation lock, in bounded transactions.** `RebelGenerations.acquire()` (P1) is the single place that
+   says "one operation at a time"; a bulk classify, a vocabulary rename, a restore and a merge all take it. A bulk edit that finds a
+   live or abandoned record shows it and stops; it never takes it over silently.
+5. **Vocabulary lives in the library record** (`meta/library`), so renaming a term is one small write with the ordinary generation
+   check, not 649 hidden ones.
+6. **No automatic writer.** L0 first saved its recount corrections in the background and that was removed: in the original storage
+   an idle tab holding an older copy would have overwritten another tab's edit, and in the new storage the write moved the library's
+   generation so another tab's next real edit was refused. **Anything that changes stored data without a person doing it is
+   forbidden unless it takes the operation lock and the generation check.** Derived values (counts, catalogue summaries) are computed
+   in memory and written only by the next save the person causes.
+7. **A "future fields" round-trip fixture.** `sanitizeBook()` is a whitelist; `meta` and anything after it (provenance, below) must be
+   added to it in the same change, with a fixture that carries an unknown field through backup → restore → merge → compare.
+
+## 7. Future requirement: provenance of text (dashboard and roadmap — **not designed, not approved, not built**)
+
+The dashboards and Phase 4 bookshelf will want to say how much of a manuscript is **original writing**, **imported research or
+source material**, **revisions** of earlier text, and **AI-generated material**, and to keep "words written today" honest as the
+library grows. The requirement, recorded so that nothing built now makes it harder:
+
+* **Only where reliably identifiable.** The app can know how text *entered* the library: typed in the editor, brought in by an import
+  (file type and import session are already recorded in `sources` and the import journal), added by a merge or restore, or produced
+  by a tool the app itself runs. It **cannot** tell, from the text, whether a pasted passage was written by a person or generated,
+  and it must never guess. Where the origin is not known, the honest category is **unknown**, not a best guess; any "AI-generated"
+  label must come from a tool the app controls or from the person's own declaration, and must say which.
+* **Origin is recorded when the text is created, never reconstructed from word counts.** A count delta is the wrong evidence for
+  provenance (L0 exists because deltas credited imported material as writing). A future design would record events at the places the
+  text enters (typing, paste, import, merge, restore, tool output) and aggregate them, with revision defined as edits to text that
+  already existed, so rewriting an imported paragraph is a revision and not new writing.
+* **History is append-only and distinct from derived counts.** Provenance must live beside `dailyProgress`, not inside the numbers
+  `lastTotalWords` is computed from; recounting, classifying and merging must not change it. Backward compatible: a book with no
+  provenance data reads as all-unknown, and `dailyProgress` keeps its present meaning (words added by typing).
+* **It travels.** Backup, restore, compare and merge must carry it (a `sanitizeBook` whitelist change, §6a item 7), and a merge must
+  not turn the other library's imported research into this library's original writing.
+* **It is the person's to correct.** Any category the app assigned can be changed by the person, and the dashboards say how a figure
+  was obtained.
+
+Open questions (nothing here is decided): granularity (per chapter, per paragraph run, per day), how paste is classified, whether a
+declared "imported research" chapter can contain original commentary, and how to present "unknown" without making the dashboard
+look broken.
+
+## 8. What this proposal does not decide
 
 Colour-coding, shelf layouts, and the Phase 5 interchange mapping (a research tool's tags/categories → `meta`) are separate.
 Whether `related` should be a symmetric link (editing A updates B) is left **off** in the first release: a one-sided
