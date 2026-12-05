@@ -8,7 +8,7 @@ writes the next line of code.
 
 ## D-026 · PROPOSAL (not built): lazy loading (S3) — load the catalogue, fetch chapter text on demand — built on the same record access as D-025 — 2026-12-05
 
-**Status: PROPOSED for the owner's review. Nothing in the app or the storage layer has changed.** Measurements are from
+**Status: L0 IMPLEMENTED (2026-12-05, see the addendum at the end of this decision); L1–L4 remain PROPOSED for the owner's review and nothing in the storage layer has changed.** Measurements are from
 `tests/design/s3-footprint.js` (headless Chromium on Linux, synthetic libraries of **650 books and 9,177 chapters** at 0.5, 1 and 2 GB,
 new storage, on-disk profile). They describe **the current app in that browser**; Brave/Windows and the iPad are unmeasured.
 
@@ -137,6 +137,92 @@ a device result. The owner's library has the owner-reported shape (649 books, 9,
 libraries copy only those counts and sizes, not the content, and the owner's chapter text may weigh differently (a real library may spend
 more of its start-up on parsing text than on images). The `ERR_INVALID_URL` console line in the 1 GB run comes from the synthetic covers
 being random base64 rather than valid images. No lazy code exists; every phase above is a proposal.
+
+### D-026 addendum — L0 built and measured (2026-12-05)
+
+**What was built** (commits `e74e3db`, then the hardening `2b1b94d`; app-only, no storage schema change, `lastTotalWords` was already stored):
+
+* **No start-up parsing.** Library cards print the recorded `lastTotalWords` and the chapter count; a book with no usable count shows a
+  placeholder ("…") instead of a guess.
+* **A background recount.** After the shelf is on screen, in idle time (`requestIdleCallback`, timed slices where it is missing), one
+  chapter at a time, only while the shelf shows, standing aside for any import, restore, merge or backup. A book is adopted only if its
+  chapters are exactly the ones counted. Opening a book adopts its exact count at once (the chapter list already counts every chapter), so
+  a first edit is measured against the right number.
+* **It never writes.** See "Defect found in the first L0 commit" below: the corrected counts live in memory and reach storage with the
+  next save a person causes. It changes only `lastTotalWords`; never `updatedAt`, `dailyProgress`, a chapter, or anything else.
+* **Memory given back.** The word-count and sanitising caches are `WeakMap`s keyed by the chapter object. Compare keeps a content-free
+  report (it is what "Save report" writes; the saved file is byte-identical to the engine's own report with content removed, apart from its
+  timestamp) and drops both libraries when the dialog closes.
+
+**Measured, before and after, same harness and session** (`tests/design/s3-footprint.js`, 650 books, 9,177 chapters; before = the tree at
+`bf6eaf8`, after = the final L0 code; **headless Chromium on Linux, on-disk profile; not Brave/Windows, not the iPad**; one run each, so
+differences of a few percent are noise). Times in seconds, heap after garbage collection in MB:
+
+| | 0.5 GB before → after | 1 GB before → after | 2 GB before → after |
+| --- | --- | --- | --- |
+| **Start-up to first card** | 7.5 → **3.0** | 11.4 → **4.1** | 19.8 → **6.2** |
+| `DOMParser` calls at the first card | 9,177 → **0** | 9,177 → **0** | 9,177 → **0** |
+| Longest task at start-up | 4.8 → 0.46 | 7.5 → 0.88 | 13.9 → 1.5 |
+| Start-up heap (peak / settled) | 577 / 533 → 551 / 532 | 1,082 / 1,037 → 1,061 / 1,037 | 2,047 / 1,999 → 2,021 / 1,998 |
+| Background pass: duration · parses · long tasks · longest gap between frames | — → 6.3 s · 8,945 · **0** · **17 ms** | — → 9.9 s · 8,991 · **0** · **17 ms** | — → 15.4 s · 9,077 · **0** · **17 ms** |
+| Heap after **closing Compare** | 1,063 → **539** | 2,072 → **1,037** | (not run) |
+| Heap after **cancelling Import** | 1,590 → **534** | 3,103 → **1,037** | (not run) |
+| Backup all (time, files) | 45.6 → 45.4 s, 5 | 105.1 → 104.5 s, 8 | 229.1 → 230.0 s, 16 |
+| Compare · Import preview opening time | 26.4 → 27.2 s · 32.4 → 37.9 s | 29.7 → 30.1 s · 42.0 → 45.6 s | (not run) |
+| Library search · open a book | unchanged (0.33 s · ~0.5 s) | unchanged | unchanged |
+
+(The pass parses 8,945–9,077 rather than 9,177 chapters because empty chapters are not parsed. The earlier table in this document gives
+5.3 / 8.6 / 15.6 s for the start-up of the baseline; this session's baseline runs were 7.5 / 11.4 / 19.8 s on a busier machine, which is why
+before and after are quoted from the same session.) Acceptance for L0 as written above: start-up ≤ 3.0 / 4.5 / 7.0 s **met** (3.0 is
+at the line, not under it); `DOMParser` 9,177 → 0 **met**; counts equal the recount for 100% of books after the pass **met** (checked from
+the backups by an independent recount: 0 books wrong at every size); heap within 10% of idle after Compare closes and Import is cancelled
+**met** at 0.5 and 1 GB (the 2 GB compare/import were not run; they need ~4–6 GB); existing suites **pass** (below). The `ERR_INVALID_URL`
+console line at 1 and 2 GB is in the baseline too (the synthetic covers are random base64).
+
+**Backups are equivalent apart from explained corrections** (`tests/design/backup-diff.js`: every book hashed with `lastTotalWords`
+removed; counts checked against an independent recount). At 0.5 / 1 / 2 GB, Backup all before and after contain the same 650 books; **649
+differ only in `lastTotalWords`** (all 649 were stale in the synthetic shape, which records 0) and every new count equals the recount.
+**One book differs otherwise: the one the harness deliberately edits in both runs**, and only in `updatedAt` (a real edit moves it) and
+`dailyProgress`. There the baseline credited **37,588 / 36,001 / 36,022 words as "written today" for one typed character** (the stale
+count made the whole book look new) and the new build credits **0**. That is the daily-progress defect L0 fixes as a side effect, not a
+loss. No other field of any book differs.
+
+**Daily progress and history, validated** (`tests/browser/l0-progress.browser.js`, 20 checks; it is the executable answer to the owner's
+five questions): stale or inflated counts are corrected with **storage byte-for-byte unchanged** (no `updatedAt`, `dailyProgress` or chapter
+touched); an imported book is stored with its exact count and **no progress**; typing three words in a book whose stored count was 0
+credits **exactly 3** (also when the book is opened before the pass has run) and earlier days are untouched; replacing 12 words with 1
+credits nothing; a book nobody wrote in is unchanged; two tabs, on both storages, behave as below.
+
+**Defect found in the first L0 commit, and fixed** (`2b1b94d`). `e74e3db` saved its corrections at the end of the pass. Validating "a
+background correction cannot overwrite another tab's edit" showed that in the **original storage** (a blind whole-library put) an idle tab
+holding an older copy **erased another tab's edit** (reproduced against `e74e3db`: `l0-progress.browser.js` section 4 fails there and
+passes now), and in the new storage the write moved the library's generation so another tab's next real edit could be refused over
+housekeeping it did not cause. The pass now **never writes**. Cost: a library that is only *read* keeps its stale counts on disk and
+recounts at each start in idle time (≈ 6–15 s of background work at 0.5–2 GB, invisible to the person); the corrections persist with the
+next save any edit causes. That save writes the corrected book records once (observed in the 1 GB and 2 GB runs: the first puts of the
+first edit were book headers, one of them 120 KB because it embeds a cover). **Measured at 1 GB** (one run each; headless Chromium): the first
+edit after start-up wrote **652 records / 11.2 MB in about 0.2 s** (every book header whose count changed, covers included, plus the chapter and
+`control`) instead of 3 records / 25 KB; every later edit is back to 3 records. The time until the page said "Saved" was ≈ 0.74 s in both
+builds, but that status is not a true measure of transaction completion, so **the cost of that one larger save on a device is unmeasured**. On
+a real library whose 650 headers carry larger covers the figure will be larger; this is one more reason for D-026 L1's catalogue.
+
+**Cause of the memory retained after Compare and after cancelling an import** (found with heap-snapshot retainer paths on a 40-book,
+35 MB library, `tests/design/retention.js`; not guessed): (1) **Compare**: `lastReport`, kept so "Save report" works, held both libraries'
+chapter text (≈ 30 MB of 35); (2) **cancelled import**: `wordCountCache` (and `cleanCache`), keyed by *chapter id* and never evicted, held
+every throwaway chapter the import minted, ≈ 26 MB of 35 — the first diagnosis (the pending import) was wrong, the import itself was released.
+After the fix the same library retained +0.3 MB after closing Compare and +0.4 MB after cancelling Import. At 0.5 and 1 GB the table above
+confirms it. **Not claimed:** that nothing else ever retains memory (only these two paths were examined), or anything about 2 GB
+compare/import, or other browsers.
+
+**Known limitations.** (1) The pass is not instant and a stale count on the shelf is shown until it corrects (it corrects the book you
+open at once). (2) Stored counts of a read-only library stay stale; backups and the shelf are corrected in memory. (3) Whole-library
+operations in the original storage still replace the whole library and a stale tab's *real* edit still overwrites in that storage (unchanged,
+pre-existing; only the new background write was removed). (4) 2 GB Compare/Import were not run. (5) Real-device behaviour and timings are
+unmeasured; the gate for L1 includes a real-device check.
+
+**Regression:** all 25 suites green on the final code (23 original + `l0.browser.js` 30 checks + `l0-progress.browser.js` 20 checks); the
+existing `storage-v2.browser.js` needed no change; `backup.browser.js` gained one wait (for the pass to finish before it takes its
+"storage untouched" baseline), which the hardening made unnecessary but harmless. L1 has not been started.
 
 ---
 
