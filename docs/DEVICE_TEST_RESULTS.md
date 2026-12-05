@@ -217,6 +217,65 @@ mouse, focus and selection event with its timing and the active element.
 
 The tool is **kept** for future troubleshooting. Steps: [DEVICE_TESTING.md §E0](DEVICE_TESTING.md#e0-find-the-footnote-cause-with-diagnostics).
 
+## Run 4 — D-024 backups on Brave / Windows, 2026-12-05 (owner-reported)
+
+**Provenance.** Reported in words by the owner in the 2026-12-05 session brief. No log, console output, file listing,
+checksum output or screenshot was supplied, and the assistant did not run or observe any of it. Build: the commits
+that implement D-024 (`d4fae57`, `08011fd`); the owner's report does not say which of the two. Device: the Windows
+machine with Brave and the library on the new storage (`?storage=v2`). Exact Brave/Chromium build, Shields
+settings and download-prompt behaviour were **not recorded**. The owner's real library is the workload; nothing from
+it was sent to the repository or the container.
+
+**What the owner reported.**
+
+| Step | Reported result |
+| --- | --- |
+| After D-024, **Backup all** on the 165-book library from the 241-file import | Generated and downloaded a **five-part** backup |
+| After expanding the real research library considerably, **Backup all** again | Generated and downloaded a **nine-part** backup, **exceeding 1 GB** in total |
+
+**Owner-reported inventory of the latest library** (figures as reported; not recomputed, not independently counted):
+
+| | Reported |
+| --- | --- |
+| Books and collections | 649 |
+| Chapters | 9,396 |
+| Recorded words | about 24.4 million |
+| Image elements | 2,199 |
+
+Rough scale these imply, **derived arithmetic, not a measurement**: about 14 chapters per book, about 2,600 words per
+chapter, and over 1 GB across nine parts, i.e. roughly 115 MB per part (the default part size is 128 MiB).
+
+### What this establishes, and what it does not
+
+| Question | Status | Basis |
+| --- | --- | --- |
+| The D-024 writer completes on Brave/Windows for a library whose single `JSON.stringify` previously failed | **Owner-reported** (5 parts, then 9 parts) | The owner's description. The original failure (`RangeError: Invalid string length`) was a **console trace** supplied earlier |
+| More than one download at a time is accepted for a set of nine files | **Owner-reported**, indirectly (all parts "downloaded") | Whether the browser showed an "allow multiple downloads" prompt, and how long the Blob pacing waited, was not reported |
+| The backup stays under Brave's Blob/memory limits at about 1 GB | **Owner-reported** (it completed) | Limit values unknown |
+| The files that were downloaded are complete and uncorrupted | **Not established.** The app verifies each part by reading it back before download (D-024 §6), but that verification ran in the owner's browser and its output was not supplied. The files were not opened or inspected here | |
+| **Independent checksum verification** (a SHA-256 computed outside the app and compared with the trailer) | **Not established.** No such check has been run by anyone | |
+| **Restoration** of any of these backups, into an empty or a nonempty library, on any device | **Not established.** Not reported. The first thing the owner should try is **Check a backup…** on the nine files, then restore into a *separate* browser profile | |
+| Memory use, time to write, time to verify, and the largest heap reached | **Not recorded** | |
+| Whether the manifest CSV/JSON download failure still happens | **Not reported** | |
+| **Original-document conversion fidelity** (that the 649 books faithfully represent the source Word/Markdown files: headings, lists, tables, footnotes, images) | **Not established.** Backing up copies what is in the library; it says nothing about whether the import converted correctly. Only the owner reading real chapters against the originals can establish this | |
+| Behaviour on the iPad | **Not tested** | |
+
+### How this relates to the synthetic results
+
+Synthetic, headless Chromium on Linux (D-024 addendum): 636 MB and 1,002 MB libraries backed up as 5 and 8 parts,
+read back, restored into an empty profile, backed up again, identical. The owner's nine-part, >1 GB result is the same
+order of size and the same part count class; it is **consistent with** the synthetic result and **adds** the fact that
+the writer and the download path work in one real browser on one real machine. It does not supply what the synthetic
+runs also lack: a restore on the device, a nonempty destination, or the real documents' structure.
+
+### What it changes
+
+- D-024's backup half is no longer only "passing in the container": it has one real-device completion report.
+- The design target moves. The library is **649 books, 9,396 chapters, ~24 million words, >1 GB**, and growing; D-025
+  therefore plans for **multi-gigabyte** libraries and for restoring or merging into one that is already large.
+- Nothing about restore has been learned from the device. Restore into a nonempty >1 GB library remains the largest
+  unbuilt risk (one atomic transaction; memory 2–3× the data).
+
 ## Investigation: 133 MB refused here, 170 MB accepted there
 
 Earlier measurement ([D-014](DECISIONS.md)): in Playwright's Chromium on Linux a
@@ -309,6 +368,9 @@ Chromium either way.
 
 ## Requested from the owner
 
+0. **D-024 follow-up (Run 4):** on Brave/Windows, run **Check a backup…** on all nine files and send the result line; then
+   restore them into a **separate profile** (not the working one) and report counts and any message. Note whether a
+   multiple-downloads prompt appeared. Do not send the files.
 1. On the **laptop**, the text of `chrome://version` (or `edge://version`),
    including the "Command Line" and the variations line, and which browser it is.
 2. Re-run the check page (tool version 2) at **91 MB and 156 MB** on both devices,

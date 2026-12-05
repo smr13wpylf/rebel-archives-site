@@ -8,7 +8,8 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 # NEXT — owner verification on the iPad, then decide S2
 
-00. **Large backups on the real device** ([DEVICE_TESTING.md §L](DEVICE_TESTING.md#l-large-backups-and-restores-on-brave-windows-and-the-ipad), D-024): on the Brave/Windows machine that has the 165-book library, run **Backup all** (expect a set of files; allow several downloads if asked), then **Check a backup…** on the files, then import them on a second device or profile. Built and passing in headless Chromium and Node only. Open: Brave's Blob limit and download prompts, the iPad's memory when opening a set, and whether a single large IndexedDB write succeeds there (the app falls back to several transactions for additions only). **Not built, next if restore memory or single-write refusal proves to be the limit:** a *staged restore* (D-024 §Restore) for libraries that already have books. If the manifest list download still fails there, the page now says why; send that message.
+000. **Review D-025 / D-026 / Phase 3 proposals** (written 2026-12-05, **not implemented**): [DECISIONS.md D-025, D-026](DECISIONS.md), [PHASE3_METADATA.md](PHASE3_METADATA.md). Nothing in the storage layer may change until the owner approves D-025's phases.
+00. **Large backups on the real device** ([DEVICE_TESTING.md §L](DEVICE_TESTING.md#l-large-backups-and-restores-on-brave-windows-and-the-ipad), D-024). **Owner-reported done for generation**: Brave/Windows produced a five-part and then a nine-part >1 GB backup ([Run 4](DEVICE_TEST_RESULTS.md)). **Still open on the device:** run **Check a backup…** on the nine files; restore them into a *separate profile*; note any multiple-downloads prompt and the manifest-download message; the iPad. **Not established:** that a real backup restores, that the files verify independently, that the import converted the source documents faithfully. The staged restore is now designed as **D-025** (proposal).
 
 Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remains is
 **verification on real hardware and decisions**, in this order:
@@ -39,10 +40,12 @@ Built and passing in Chromium: everything in [STATUS.md](STATUS.md). What remain
 5. **Only then** decide **S2** (migrating an existing library). Needs explicit approval
    and a good result from 1-4. **Do not start it before both.**
 
-Planning, not started: **S3 (lazy loading)** now has two motivations: iPad memory and
-the ~6× slower library reconstruction at start-up measured on the laptop. S4 (image
-deduplication) needs its own approval. Phase 3 (book metadata) can proceed; remember
-`sanitizeBook()`.
+Planning: **S3 (lazy loading)** now has two motivations: iPad memory and
+the ~6× slower library reconstruction at start-up measured on the laptop; **proposed in
+[D-026](DECISIONS.md)** (phases L0–L4, with measured baselines), not built. S4 (image
+deduplication) needs its own approval. Phase 3 (book metadata): schema and UI **proposed in
+[PHASE3_METADATA.md](PHASE3_METADATA.md)**, to start after the storage protections it lists
+(D-025 P1, D-026 L1); remember `sanitizeBook()`.
 
 Optional, not blocking: the exact cause of 170 MB single records being accepted on the
 owner's devices (D-014); rebuilding footnotes on Markdown/HTML import (D-019).
@@ -91,7 +94,8 @@ code as the only options. Existing books stay unclassified until the user
 assigns metadata.
 
 **Must update `sanitizeBook()` in the same change** or every new field is
-dropped on import.
+dropped on import. Schema, validation, merge rules, UI and the order of work (what must exist in
+storage first) are proposed in [PHASE3_METADATA.md](PHASE3_METADATA.md).
 
 ## Phase 4 — Bookshelf
 

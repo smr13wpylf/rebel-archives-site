@@ -6,6 +6,350 @@ writes the next line of code.
 
 ---
 
+## D-026 · PROPOSAL (not built): lazy loading (S3) — load the catalogue, fetch chapter text on demand — built on the same record access as D-025 — 2026-12-05
+
+**Status: PROPOSED for the owner's review. Nothing in the app or the storage layer has changed.** Measurements are from
+`tests/design/s3-footprint.js` (headless Chromium on Linux, synthetic libraries of **650 books and 9,177 chapters** at 0.5, 1 and 2 GB,
+new storage, on-disk profile). They describe **the current app in that browser**; Brave/Windows and the iPad are unmeasured.
+
+### The question, and the short answer
+
+*How much manuscript and image data does the app hold, when, and can it hold only the catalogue, book metadata and the chapters
+being used?* Today it holds **everything, always**, and temporarily two or three times that. That is fine at 0.5 GB and meets a hard
+wall somewhere between 1 and 2 GB in the browser measured, because a Chromium renderer's JavaScript heap is capped near 4 GB (an inference, supported by the 1.5 GB run in §"Where the wall is"). The owner's library is already above 1 GB and will grow to several. Lazy loading is therefore not an optimisation: it is
+what lets the library keep growing at all. It is also the same record access D-025 needs, so the two are designed together.
+
+### What the app holds today, measured
+
+Heap **after garbage collection** unless marked *peak*. "Library" = the library's own size in the new storage.
+
+| Situation | 0.5 GB library | 1 GB library | 2 GB library | Factor | Why (from the code) |
+| --- | --- | --- | --- | --- | --- |
+| **Start-up**, time to the library on screen | 5.3 s | 8.6 s | 15.6 s | | `backend.load()` reads every book and chapter record and `Store.join`s them; the library draws every card |
+| …of which spent parsing chapter HTML | 2.4 s (45%) | 4.5 s (53%) | 9.2 s (59%) | | `renderLibrary()` → `bookTotalWords()` → `countWordsInHTML()` runs a `DOMParser` over **every chapter of every book** (9,177 parses) just to print "N words" on the cards; the per-chapter cache starts empty |
+| **Start-up heap** | 533 MB | 1,037 MB | 1,999 MB | **1.0×** | whole library resident; the storage's per-record snapshot shares the strings, so it is not a second copy. *Peak* during load: 580 / 1,084 / 2,047 MB |
+| **Library navigation**, search | +0 MB | +0 MB | +0 MB | | Library search matches **title and author only**; opening, leaving and re-opening books cost ~0.5 s and no memory |
+| **Open / edit a book** | +0 MB, 0.5 s | +0 MB, 0.5 s | +0 MB, 0.5 s | | everything is already in memory. One edit writes the chapter record (~25 KB here), the book record and `control` only: **save cost is already proportional to the change** (D-017) |
+| **Export** (Backup all) | *peak* 567 MB; 40 s, 5 files | *peak* 1,075 MB; 101 s, 8 files | *peak* 2,051 MB; 226 s, 16 files | 1.05× | the D-024 writer streams books out of the resident library one at a time; the extra memory is small, the time is the Blob pacing. **Completed at every size, including 2 GB** |
+| **Compare** a backup of the same size with the library | 1,063 MB | 2,072 MB | (not run; would be ≈4 GB) | **2×** | the reader parses every book of the backup into memory next to the library; `compare.js` takes two whole libraries |
+| …after the comparison is **closed** | 1,064 MB | not measured | not run | still 2× | the finished report (`lastReport`, kept so "Save report" works, and evidently carrying chapter content since saving strips it) is never released; only a reload frees it |
+| **Import preview** of that backup, library otherwise idle | 1,078 MB | (not run alone) | (not run; would be ≈4 GB) | **2×** | library + the backup's books. Building the merge plan added ≈0 MB and took 2 s |
+| …after **Cancel** | 1,060 MB | not measured | not run | still 2× | `pendingImport` is cleared on close, yet 98% of the memory stays; **the holder was not identified** |
+| Compare, close it, then open the same backup in Import | 1,609 MB | 3,122 MB | not run | **3×** | the two retentions add up |
+| **Restore** (replace) | as import, plus the new library for the single transaction | | | **3×+** | D-024 |
+
+**The wall, found empirically** (1.5 GB library, same harness, `s3-1500.log`): the library loaded (1,527 MB, 12.9 s), Backup all completed
+(12 files, 1,533 MB, 163 s, peak 1,575 MB), Compare worked (peak 3,094 MB, 3,052 MB retained after closing it), and then opening the same
+backup in Import **crashed the tab** (`Target crashed`). The import alone would have needed about 3.1 GB, but it started from the
+3.05 GB the comparison still held. Import alone at 1.5 GB was not run.
+
+Four findings that change what to build:
+
+1. **The cost is residency, not storage.** The new storage already saves only what changed. The wall is that every feature assumes
+   `db.books[i].chapters[j].content` is in memory (29 `.content` sites in `app.js`, plus `compare.js`, `merge.js`, `backup.js`).
+2. **Start-up is dominated by work the screen does not need.** Half to more than half of start-up time is parsing HTML to print a word
+   count that the book already stores (`lastTotalWords`). That is removable **without touching storage** (L0 below).
+3. **Memory is not given back.** Closing a comparison or cancelling an import leaves the heap where it was (2× the library) until the page
+   is reloaded, so a person who compares and then imports reaches 3× in one session. The cause for the comparison is by design
+   (`lastReport`); for the import it was not found. Fixing it needs no storage work (L0).
+4. **Reading just the catalogue is cheap.** From the D-025 prototype, opening the active library for its *catalogue only* (the
+   library record, all 650 book records, and the 9,016 chapter keys, no chapter text) took **124–185 ms and 19–33 MB of heap at 0.5, 1
+   and 2 GB alike**: it does not grow with the library's text, only with the number of books and chapters (and covers).
+
+### Where the wall is (inference, supported by one crash)
+
+A Chromium renderer's JavaScript heap is limited (about 4 GB with pointer compression; the exact limit depends on the build and the
+device, and is **unmeasured on Brave/Windows and the iPad**). The library is resident (1×); opening a backup of it to compare or import
+doubles that; doing both in one session triples it. So a same-size backup can be compared or imported only while 2× the library fits (a
+library up to roughly 1.5–2 GB here), and only 1× if the person has compared first (up to roughly 1.3 GB). The 1 GB run reached 3.1 GB and
+worked; the 1.5 GB run crashed (below); a 2 GB library loads (2.0 GB) but could not be compared or imported against a same-size backup at all.
+Which heap size kills a tab on a given device is unmeasured, and the iPad's limit is expected to be much lower.
+
+### Design: a catalogue and an access layer, one for both decisions
+
+**The access layer** (a new module, no storage change by itself) is the only code that touches records; the app, the engines and
+D-025's staging all go through it:
+
+```
+library.catalogue()              → book headers + chapter summaries (no text)           O(books + chapters)
+library.book(id)                 → one book with its chapters' text                      O(that book)
+library.chapter(bookId, id)      → one chapter's text (from a byte-bounded LRU cache)    O(that chapter)
+library.eachBook(fn)             → stream books one at a time (export, compare, verify)  O(one book)
+library.put… / delete… / batch   → bounded transactions; the write path stays "save what changed"
+library.open(dbName)             → which database: the active generation (D-025) or a staged one
+```
+
+**The catalogue.** A *header* per book: everything in today's book record (title, author, spine, cover, dates, goals, `sources`,
+later `meta`) and a **summary per chapter**: `{id, title, words, len, fp}` (word count, character length, the fingerprint
+`compare.js` already uses). It is **derived data**: it can always be rebuilt from the records, never the other way. Stored as
+`meta` records keyed `cat:<bookId>`, written **in the same transaction** as the chapter write that changes it, so it cannot drift
+within a build. **Books and chapters keep their current keys and values** — the layout of D-017/`store.js` does not change.
+
+**Trust rule.** A stale catalogue must never cause a wrong *decision*. It may be used to display (counts, titles) and to **narrow**
+a search (different `len`/`fp` ⇒ different); it is **never** used alone to declare two chapters identical, to skip a conflict, or to
+verify a restore: those load the text. A build that does not maintain the catalogue (an older one) must not write chapters into a
+library that has one, so the first build that writes `control.catalogue` also sets `control.schema:2`; older builds then refuse the
+library exactly as in D-025 (`NewerSchemaError`, proven in `tests/design/anchor-switch.js`). **One schema bump, shared by D-025 and D-026;
+no second storage redesign.**
+
+**How the app keeps working while chapter text is absent.** `db.books[i].chapters[j]` becomes a stub `{id, title, words, len, fp}`
+whose `content` is *not loaded*; opening a book calls `library.book(id)` and replaces its stubs with loaded chapters; leaving a book
+unloads it when the cache is over budget. During the migration of the code, a development switch makes reading `content` of an
+unloaded stub **throw**, so a missed site fails loudly in tests rather than writing an empty chapter (the dangerous failure here is
+saving `''` over real text). The 29 `.content` sites are the whole inventory:
+editor open/save and notes (`app.js` 1108–1137, 1491, 1924, 2016, 2045), word counting (305–322, 1436), import/sanitize (2554, 2622, 2680, 2822),
+size estimates (4127), comparison previews (4395) — plus `compare.js`, `merge.js` and `backup.js`, which already take books, not libraries, at their API.
+
+**Change detection without a whole-library snapshot.** `store.js` diffs the whole library against a snapshot of every record. Under
+lazy loading it diffs only **loaded** books and chapters (string equality is a reference comparison for unchanged text, as now), plus an
+explicit "dirty" set for anything an engine writes. The safety property D-017 relies on, *an in-place edit anywhere in the app is
+noticed*, is kept for everything that is loaded, and nothing that is not loaded can have been edited.
+
+**How D-025 uses the same layer.** Staging is `library.open(stagedDb)` + `batch(...)` fed by `eachBook` of the backup reader; verification
+is `eachBook` of the staged database; the switch changes which database `library.open()` names; a staged generation is written **with its
+catalogue**, so after activation the new library starts lazy with no extra step. The existing root library gets its catalogue in one of two
+ways: an owner-approved *build catalogue* pass (additive derived records plus the schema bump, reversible by deleting `cat:*` and
+restoring schema 1 because chapter records are unchanged), or, preferably, by being the source of a **staged copy** under D-025 (so the
+conversion is verified and the original kept). Neither touches a chapter's text.
+
+### Phases, with acceptance criteria
+
+Criteria use this document's baselines (650 books, 9,177 chapters) and are checked at 0.5, 1 and 2 GB in the same harness, then on a
+real device by the owner. Every phase must keep **all 23 suites green and a Backup all of the lazy library byte-identical to the eager one**
+(the strongest regression check available), and adds its own browser suite.
+
+| Phase | Content | Acceptance |
+| --- | --- | --- |
+| **L0 — stop parsing for the cards, and give memory back** (app only; no storage change) | Cards show the stored `lastTotalWords` and chapter count; a background pass (idle time, a few chapters at a time) refreshes counts and corrects stale ones. Closing a comparison or cancelling an import drops what it held (the report keeps summaries; "Save report" re-reads the file if it needs content). Nothing else changes | `DOMParser` calls during start-up: 9,177 → 0; start-up time at 0.5 / 1 / 2 GB: 5.3 / 8.6 / 15.6 s → ≤ 3.0 / 4.5 / 7.0 s (the measured parse share removed); card word counts equal the recount for 100% of books after the pass; heap after closing a comparison / cancelling an import returns within 10% of idle (today 2×); the existing compare/import suites pass |
+| **L1 — catalogue read path** | Access layer; `cat:*` records; start-up reads the catalogue only; opening a book loads that book; **read-only** use: edits still write through today's save | Heap after start-up at the library view ≤ 100 MB at **all three sizes** (533 / 1,037 / 1,999 MB today); time to first card ≤ 1.5 s at all sizes; open a ~10 MB book ≤ 1.0 s; heap after closing it returns within 10% of idle; catalogue equals a rebuild from records for 100% of books; older-build refusal test; a stale catalogue entry never changes a compare/merge result (fault-injection test) |
+| **L2 — lazy write path** | Dirty-set diff over loaded books; byte-bounded LRU (default 64 MB; lower on a small device); unload on leaving a book | One edit writes ≤ the chapter + header + catalogue entry + `control`; heap while editing = catalogue + loaded books + LRU, ≤ 150 MB at 2 GB; two-tab conflict, kill-during-save and quota-failure suites pass unchanged |
+| **L3 — streaming engines** | Backup all reads from storage (`eachBook`), not from a resident library; Compare, Import preview and Merge plan work on summaries and load text only for previews and conflicts; restore/merge go through D-025 | Compare and Import preview of a **2 GB backup against a 2 GB library**: peak heap ≤ 600 MB (today ≈ 4 GB and ≈ 6 GB, not run); Backup all peak ≤ 300 MB; results (reports, plans, backups) identical to the eager engines on the existing fixtures |
+| **L4 — optional** | Cover thumbnails kept in the header (full cover on demand); a persisted library-wide text index if whole-library search is wanted; moving images out of chapter text is **S4, separately gated** | Header size per book ≤ 25 KB with a 120 KB cover; search is a new feature, not part of this decision |
+
+**Order.** L0 can start at once (it is low risk and removes the biggest start-up cost). D-025 P1 comes before any lazy write path.
+L1 follows D-025 P2, so the real library's catalogue is built on a verified staged copy. L2/L3 then change who holds text, not what is
+stored.
+
+### What is not claimed
+
+Brave/Windows and iPad memory, heap limits and timing are unmeasured; the 4 GB figure is an inference from V8 behaviour and the runs above, not
+a device result. The owner's library has the owner-reported shape (649 books, 9,396 chapters, ~24 M words, 2,199 images); the synthetic
+libraries copy only those counts and sizes, not the content, and the owner's chapter text may weigh differently (a real library may spend
+more of its start-up on parsing text than on images). The `ERR_INVALID_URL` console line in the 1 GB run comes from the synthetic covers
+being random base64 rather than valid images. No lazy code exists; every phase above is a proposal.
+
+---
+
+## D-025 · PROPOSAL (not built): safe restore, merge and consolidation of very large libraries — staged generations with one small atomic switch — 2026-12-05
+
+**Status: PROPOSED for the owner's review. Nothing in the storage layer, the app or the backup format has changed.** Written before
+any implementation, as the owner asked. It extends D-024's "staged restore" sketch and resolves the question it left open
+(§"Restore architecture, and its honest limit"). The prototype and measurements below are in `tests/design/` and are **not** part
+of the app or of `run-all`.
+
+### Why now
+
+Owner-reported (not verified by the assistant; see [DEVICE_TEST_RESULTS.md Run 4](DEVICE_TEST_RESULTS.md)): Brave/Windows produced
+five-part and then nine-part backups over 1 GB; the library is **649 books, 9,396 chapters, about 24.4 million words, 2,199 images**
+and will grow to several gigabytes. Backup is therefore solved in the sense D-024 intended; **restoring or merging into a large
+existing library is not**:
+
+| Today | Consequence at this size |
+| --- | --- |
+| **Restore over a nonempty library** (`commitBooks`) is **one** IndexedDB transaction over every record | Refused by one Chromium build at ~640 MB (`InvalidBlob` / `QuotaExceededError`, D-024 addendum). Fails safe ("nothing changed"), but the operation is simply unavailable for the owner's library |
+| **Merge** is the same single transaction | Same |
+| **Additions** are batched (≤96 MB) but **not atomic**: a failure leaves the first batches saved | Partial result on failure; the message says so, the person must reason about it |
+| The app holds the **whole** library (and a per-record snapshot) in memory, plus the incoming backup's books | About 2 GB of heap for a 1 GB library on the new storage, plus the backup being compared: 2–3× the data (D-024) |
+| Recovery from an **interrupted** restore | Only the recovery file the person saved; nothing in the storage says an operation was in flight |
+
+### Requirements (the owner's list, made testable)
+
+R1 bounded memory (about one book plus one batch, independent of library size) · R2 no transaction larger than a fixed budget
+(default 48 MB, never above 96 MB) · R3 the active library is never visible half-replaced, in this tab or after a crash · R4 the new
+data is verified **from what was actually stored**, before it can become active · R5 cancel at any moment before activation changes
+nothing · R6 a killed tab/browser/OS at any moment leaves either exactly the old library or exactly the new one, and the next start
+says what was left · R7 ids, metadata, formatting, images, covers, footnotes and `sources` survive exactly as they do today (backup books pass the
+existing `sanitizeBook(keepIds)` whitelist and nothing else; books copied forward from the active library are moved verbatim, not
+re-sanitized, so a field the whitelist does not know survives a merge) · R8 a second tab or a stale tab cannot write
+into, or silently lose work to, an operation · R9 **explicit owner approval before the current library is replaced, and again
+before any of it is deleted** · R10 every existing backup (v1, bare array, single book, with or without the D-024 trailer) still
+restores · R11 nothing is deleted or deduplicated automatically.
+
+### Options considered
+
+| | Idea | Verdict against R1–R11 |
+| --- | --- | --- |
+| **A. Status quo** | One transaction | Fails R2 for this library. Kept only for small ones |
+| **B. Orphan-first additions** | Write new books' records (invisible: `load()` already ignores records nothing refers to) in bounded transactions; then ONE small transaction updates the library record and `control.gen` | Atomic and cheap for **additions**; no schema change; copies nothing existing. **Cannot replace** a record that already exists (the same key would be overwritten before the switch). Good fast path (phase P4) |
+| **C. Journaled in-place batches** | Save each overwritten record into an undo log, then overwrite in batches | Bounded and no 2× disk, but the library is **visibly mixed** during the operation (R3 fails), recovery means replaying a log, and a bug in the undo path destroys the only copy. Rejected for restore; the highest-risk shape for irreplaceable data |
+| **D. Staging store, then copy into the active stores** | Verify in a side store, then copy | The copy is the same huge write, or a long non-atomic one (R2/R3). Rejected |
+| **E. Generations as key prefixes in one database** | Keys `[gen, …]`; `control.active` is the switch | One-transaction switch, no second database. But **every key changes**: a schema bump, a re-key of the existing 1 GB library before first use (the migration D-017 forbids without approval), and old and new data interleaved in one store. Measured delete cost is fine (below), so it is rejected on **compatibility**, not speed |
+| **F. Generations as separate IndexedDB databases** (proposed) | Build the new library in its own database `rebelArchives2-g<id>`; the long-lived database `rebelArchives2` stays as the **anchor** whose `control` record names the active generation; activation is one small transaction on the anchor | R1–R11 all satisfiable (below). **The existing library is not migrated or rewritten at all**; the existing records, keys and code paths stay as they are. Costs: temporary ≈2× disk; a two-transaction window on the second and later switches (handled below) |
+| **G. Per-book revisions (copy-on-write, sharing unchanged books)** | New generation stores only changed books; the catalogue says which generation each book lives in | Best disk use (merge of ten books into 1 GB costs ten books). Needs the catalogue indirection of D-026 and cross-generation reads. **Deferred (P5)**: designed-for, not built first |
+
+### Decision (proposed): option F, with B as the fast path for pure additions, and G as the long-term evolution
+
+**1. The anchor and the pointer.** `rebelArchives2` is never renamed, deleted or re-keyed. Today its `meta/control` is
+`{schema:1, gen, updatedAt}`. After an approved activation it becomes
+`{schema:2, gen:+1, active:"rebelArchives2-g<id>", previous:"rebelArchives2", updatedAt, op:null}`. **Schema 2 is the safety
+mechanism for older builds**: `storage-v2.js` already refuses any `control.schema > 1` with `NewerSchemaError`, in `load()` and in every
+`save()`, so a cached older build, an older tab, or another device on an old build **cannot open or write the superseded library** —
+verified against the real, unchanged module (`tests/design/anchor-switch.js`: a tab that loaded before the switch is refused with
+`NewerSchemaError` on its next save; an unchanged build loading afterwards is refused; the old records are untouched).
+A generation database has the same layout as today's (`meta`, `books`, `chapters`; same keys; same `control` with its own
+`gen`), so `store.js` and the whole save path work on it **unchanged**; only *which database name is opened* changes.
+
+**2. The operation, in order** (every write bounded; every step restartable or discardable):
+
+0. *Preflight.* Storage is the new storage; no other operation is recorded in the anchor (`op` is empty or stale); the storage
+   estimate (`navigator.storage.estimate()`) shows room for the new generation plus 10% (the dialog says plainly that the browser's
+   estimate is advisory); ask for persistent storage (`navigator.storage.persist()`) and say if refused. If there is not room: say so
+   and offer the lean choices (additions only; restore selected books; download-and-delete-previous first), never start.
+1. *Plan, read-only.* The D-024 reader checks the set (complete, no mixed sets, every checksum) and builds a per-book plan
+   (ids, titles, chapter counts, bytes, words, checksum status) without holding books. This **replaces** today's import preview for this path, which holds the backup's books next to the library (2×; D-026 table) and is what
+   crashed the tab at 1.5 GB. For a merge, the existing `merge.js` plan is
+   computed over **summaries** first (D-026 catalogue) and loads chapter text only for the previews the person opens.
+2. **Approval 1 — replace.** One dialog, in words: what will be created (N books, M chapters, X GB, about Y minutes), that the
+   **current library stays untouched and active** until Approval 2, that nothing is deleted, and the existing recovery-file gate
+   (D-024 writer, "I have checked the file is saved") unless the person has already saved one for this exact state.
+3. *Stage.* Record `op:{id, kind, phase:"staging", db, started, tab, source set id}` in the anchor (one tiny transaction), create the
+   generation database, and write books in order: each book's record and its chapter records in transactions of ≤48 MB; unchanged
+   books for a merge are **copied verbatim** from the active generation one book at a time (read a book, write a book). Memory is one
+   book plus one batch. The generation's own `meta/library` and `meta/control` are written **last**: a generation without its
+   `control` is by definition incomplete.
+4. *Verify from storage.* Walk the staged generation with cursors, one book at a time: re-read every record, recompute each
+   book's SHA-256 over the same bytes the D-024 writer would produce, compare with the trailer (restore) or with the checksum
+   taken while copying (merge's unchanged books), check every chapter id listed by a book exists and nothing is orphaned, and check
+   totals. **Not trusting the write path to judge itself** is the point (D-024 §6 for files; here for IndexedDB).
+5. **Approval 2 — activate.** A report from step 4 (counts, bytes, "every checksum matched", what differs from the current library
+   by title and count) and the choices: *Activate*, *Keep it staged and decide later*, *Discard*. States that the **previous library
+   is kept** and how to return to it.
+6. *Activate.* Re-read the anchor and the active generation's `control.gen`: if either moved since the plan (an edit in any tab
+   after staging began), **refuse** and say so; no edit is ever overwritten. First switch (anchor is the active generation): **one
+   transaction** on the anchor's `control` (pointer + `gen+1` + `schema:2`), which is also the retire marker for stale tabs.
+   Later switches (active generation is `g<n>`): transaction **A** writes a retire marker into `g<n>`'s `control` (`gen+1`, schema 2,
+   `retiredTo`), transaction **B** moves the pointer on the anchor. Crash between A and B leaves a library nothing can write to while
+   the pointer still names it: the next start detects it and offers *Finish activating* or *Keep the previous library* (undo A);
+   both are one small transaction and no data is involved.
+7. *Reload* the app onto the new generation, so every piece of in-memory state is rebuilt from what is stored; if opening fails,
+   *Return to the previous library* is offered immediately.
+8. *Previous generation.* Kept, listed in a Storage panel (size, date, source, "created by restore of …"), with *Return to it*
+   (one switch, as above) and **Approval 3 — delete**: separate, typed confirmation, states the size and that the only other copy is
+   whatever backup files the person holds; implemented as `deleteDatabase` for a generation, or clearing the `books`/`chapters`
+   stores of the anchor (the anchor itself is never deleted: it is the pointer). Never automatic; never triggered by quota pressure
+   (the panel warns instead).
+
+**3. Crash recovery and interrupted operations.** At every start, before the library is drawn, the app reads the anchor's `control`
+and lists the generation databases (`indexedDB.databases()`, already required by the new storage). It then knows exactly one of:
+
+| Found | Meaning | What the person is shown |
+| --- | --- | --- |
+| no `op`, one active generation | normal | nothing |
+| `op.phase:"staging"`, generation incomplete | killed while staging; active library untouched | "An unfinished restore was found (X GB). Your library is as it was. [Discard it] [Keep it]" |
+| generation complete (has `control`), not activated | killed or left after staging or verifying | "A copy is ready but was never activated. [Verify and review] [Discard]" |
+| pointer and retire marker disagree (steps 6A/6B) | killed while activating | "Activation was interrupted. [Finish] [Keep the previous library]" |
+| a generation database nothing refers to | leftover | listed with size; [Discard] |
+
+Nothing here deletes by itself, and none of it blocks reading or editing the active library. **Measured** (SIGKILL of the whole
+browser, 1 GB library, on-disk profile): killed mid-staging → active generation re-verified intact (650 books, 9,177 chapters, 0 bad),
+the registry still named the staging database, which held 321 of 650 books and no `control`; killed after staging completed → staged
+generation present with its `control`, active still the old one; the leftover was discarded in 0.6 s.
+
+**4. Cancellation.** Before Approval 2: close the staging database and `deleteDatabase` it; clear `op`. The active library is never
+involved. After activation: *Return to the previous library*, unless the person has approved deletion.
+
+**5. Concurrent edits and stale tabs.** (a) One operation at a time: `op` in the anchor, with the opener's tab id and a heartbeat;
+a stale `op` (no heartbeat for 10 minutes) is shown, not silently taken over. (b) The initiating tab is modal for the duration
+(no editing). (c) Other tabs may keep editing during staging: those edits bump the active generation's `gen`, and **activation then
+refuses** (step 6) rather than lose them; the person chooses to discard and redo. (d) After activation, every other tab's next save is
+refused (`NewerSchemaError`/`ConflictError`, existing mechanism, proven by `anchor-switch.js`) and a `BroadcastChannel` message asks
+them to reload. (e) A tab on an older build is refused outright (schema 2).
+
+**6. Migration implications.** No migration. The first activation is the only moment the anchor's `control` changes
+(schema 1 → 2), and it happens only after Approval 2. Rollout order protects every device: **P1 ships the reader** (understands
+`active`, `retired`, schema 2; never writes them) and soaks, **then** P2 enables writing. A build from before P1 refuses a schema-2
+anchor instead of showing a stale library. Backup format, `sanitizeBook()` (the whitelist is unchanged by this decision), `store.js`
+record layout and the original storage (`rebelArchives`, never touched) are unchanged. The same machinery is how a *future* S2
+(migrating a library from the original storage) could be staged and verified before switching, which is why it is designed as a
+generic "stage a verified copy, then switch", but S2 remains gated and **is not started or approved by this proposal**.
+
+### Evaluation of the generation design
+
+**Measured here** (`tests/design/d025-prototype.js`, headless Chromium on Linux, on-disk profile, raw IndexedDB with the same record
+layout, synthetic libraries of **650 books and about 9,000 chapters** at each size, text chapters of ~16 KB plus embedded images of
+~380 KB, bounded transactions of ≤48 MB; the staged library is a different library of the same size, generated and written book by
+book so nothing holds the library). **Not a device result; Brave/Windows and iPad are unmeasured.**
+
+| Measured step (JS heap = renderer heap only; browser-process memory was not measured) | 0.5 GB | 1 GB | 2 GB |
+| --- | --- | --- | --- |
+| Active library written (the "before" state), 48 MB transactions | 537 MB, 9.1 s, 12 tx | 1,042 MB, 16.5 s, 23 tx | 2,004 MB, 33.9 s, 44 tx |
+| **Stage a second library of the same size** into its own database | 525 MB, **8.6 s**, 12 tx | 1,014 MB, **17.1 s**, 22 tx | 2,019 MB, **33.9 s**, 44 tx |
+| Peak JS heap while staging | 190 MB | 161 MB | 223 MB |
+| **Verify** it from storage, book by book (re-read, re-hash with SHA-256, compare with the expected value) | 3.8 s, 650 books, 9,016 chapters, **0 bad**, heap 184 MB | 7.6 s, **0 bad**, heap 156 MB | 11.7 s, **0 bad**, heap 205 MB |
+| **Switch** the pointer (one transaction on a small record) | 2.9 ms | 0.9 ms | 0.6 ms |
+| Open the new active library, **catalogue only** (library record, 650 book records, 9,016 chapter keys) | 185 ms, 33 MB | 153 ms, 19 MB | 124 ms, 31 MB |
+| Disk, one generation → two generations | 439 → 869 MB (**1.98×**) | 956 → 1,882 MB (**1.97×**) | 1,936 → 3,888 MB (**2.01×**) |
+| **Delete** the old generation (`deleteDatabase`) | 34 ms; disk 478 MB after 60 s | 722 ms; 973 MB after 60 s | 1.6 s; 1,985 MB after 60 s |
+
+Crash behaviour, 1 GB library, **`SIGKILL` of the whole browser process**, then the same profile reopened:
+
+| Killed… | Found after restart | Active library | Cleanup |
+| --- | --- | --- | --- |
+| 9 s into staging | the registry still named the staging database, which held 321 of 650 books, 4,614 chapters and **no** `control` record | 650 books, 9,177 chapters, **0 bad** (re-verified, 7.0 s) | discard 0.2 s |
+| after staging finished, before any switch | staging database complete **with** its `control` record, still not active | unchanged | discard 0.6 s |
+
+Alternative E for comparison (generations as key prefixes in one database, 1 GB): two generations written in 13.7 s and 13.3 s; removing
+generation 1 by key range took **1.6 s in 55 transactions** and the disk was given back within about 3 s.
+
+Reading it:
+
+* **Memory is bounded and independent of size**: the renderer's JS heap peaked at 0.16–0.24 GB in every run, for 0.5, 1 and 2 GB libraries (browser-process memory for IndexedDB was not measured),
+  because nothing holds more than one book and one batch (R1).
+* **Time is modest**: about 17 s to stage 1 GB, 8 s to verify it from storage. Even a full copy-forward merge of a 1 GB library is
+  seconds-to-a-minute of work, so copying unchanged books is affordable in time; **the real price is disk**.
+* **Disk is the cost**: while two generations exist the origin holds ≈ **1.97–2.0×** the library (0.96 → 1.88 GB for 1 GB of data on
+  disk; text compresses, images do not). It returns when the previous generation is deleted (`deleteDatabase` of a 1 GB generation
+  took 0.7 s; the disk had been given back when measured 60 s later, the exact moment was not resolved). Browser quotas are per origin and vary by device (10 GB in this
+  container; **unknown on Brave/Windows and the iPad**). At several gigabytes a device may have room for one copy and not two,
+  which is why preflight exists, why "return to previous" is not a substitute for the downloaded backup, and why option G is the
+  designed escape (P5).
+* **The switch is small**: <3 ms, one transaction; there is no huge transaction anywhere.
+* **Option E (key prefixes) is not slower**: deleting a 1 GB generation by key range took 1.6 s in 55 transactions and the disk was
+  given back within seconds, so E is rejected only for compatibility (it re-keys the existing library).
+* **What this does not show:** the real `storage-v2.js` save path writing into a generation database (its code is unchanged and
+  parameterised only by database name, but that is P1's first test, not a measured fact); the app's own memory while it holds a
+  resident 1 GB library (≈2 GB, measured in D-026's table), which the staging runs *beside*; real-device quota, speed or kill behaviour.
+
+### Phased plan, with acceptance criteria
+
+Each phase is independently shippable, gated by the owner, and leaves the previous behaviour intact.
+
+| Phase | Content | Acceptance (all measured on synthetic data, 0.5 / 1 / 2 GB, 650 books, ≥9,000 chapters unless stated) |
+| --- | --- | --- |
+| **P0** | This decision, prototype, measurements | Done here; owner review |
+| **P1 — reader & instruments, no behaviour change** | `storage-v2.js` takes a database name; reads anchor `active/retired`; refuses/handles schema 2 as described; lists generations, leftovers and `op`; quota preflight; operation lock; **never writes** schema 2 | Existing 23 suites unchanged and green; a test build that writes schema 2 is refused by the current build (done in prototype) and opened by the new one; fault injection: every leftover state in the table above is detected; heap/time unchanged on a 1 GB load |
+| **P2 — staged Restore (replace), behind `?staged=1`** | Stage, verify-from-storage, two approvals, activation, previous-generation panel, return, delete | At 0.5 / 1 / 2 GB: peak heap ≤ 0.5 GB above idle; no transaction > 96 MB (instrumented); 100% of books verified from storage; SIGKILL at **every** step boundary and at 10 random points inside staging leaves the old library and a correct recovery prompt; cancel at each phase leaves no database behind; a one-byte change made in a staged record is caught by step 4; an edit in a second tab after staging began refuses activation; older-build tab refused after activation; restore of v1 / bare array / single book / trailer-less / damaged files still behaves as today; **owner real-device test on a second profile before the real library** |
+| **P3 — staged Merge** | Copy-forward + changes through the same stage/verify/switch | Same as P2 plus: merged result identical to today's in-memory merge for the existing engine tests (198 quick checks) on small libraries; unchanged books bit-identical |
+| **P4 — atomic additions (option B)** | Import/auto-import/restore-into-empty write invisible records first, then one catalogue transaction | A failure or kill at any batch leaves no partial books visible; leftovers detected and discardable; no extra disk beyond the additions |
+| **P5 — shared generations (option G)** | Catalogue indirection so unchanged books are not copied | Only if P2/P3 disk cost proves too high on a real device. Merge of 10 books into 2 GB writes ≈10 books |
+
+### Decisions requested from the owner
+
+1. Approve **F** as the direction (Approval-1/2/3 gates, previous generation kept until deleted, schema 2 anchor), or choose another.
+2. Approve **P1 only** to start (no behaviour change, no schema writes).
+3. Confirm the **disk trade-off**: temporary ≈2× disk during a restore, and until previous-library deletion. If the real device cannot
+   afford that, P5 moves up.
+4. State whether a **second profile/device** is available for the P2 real-device test (the plan assumes the first real run is not on
+   the working library).
+
+### What is not claimed
+
+Nothing in this proposal has run on Brave/Windows or an iPad. The prototype uses raw IndexedDB with the new storage's layout and
+does not exercise `storage-v2.js` writes into a generation database. The owner's 5- and 9-part backups are owner-reported;
+restoring them has not been attempted by anyone. Quotas, eviction and kill behaviour on real devices are unknown.
+
+---
+
 ## D-024 · Large-library backup: no whole-library string, backups are sets of ordinary files with per-book integrity — 2026-12-05
 
 **Status: decided before implementation. An addendum at the end records what was measured and built.**

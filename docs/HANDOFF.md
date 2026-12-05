@@ -17,6 +17,15 @@ is *worth*, and the traps already fallen into.
 - `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **23 suites**;
   `--scale` adds the 156 MB suites.
 
+## Real-device D-024 result and what is proposed next (2026-12-05, second session)
+
+The owner reports (not verified by the assistant; no logs supplied) that Brave/Windows produced and downloaded a **five-part**
+and then a **nine-part, >1 GB** backup; the library is now **649 books, 9,396 chapters, ~24.4 M words, 2,199 images** and
+will keep growing to multi-gigabyte. See [DEVICE_TEST_RESULTS.md Run 4](DEVICE_TEST_RESULTS.md) for the table of what is
+reported, synthetic, and unknown. **Do not say** that restoration, conversion fidelity or independent checksum
+verification has been established: none has. Proposals awaiting review, none implemented: **D-025** (staged
+restore/consolidation with generations), **D-026** (lazy loading), `PHASE3_METADATA.md`. The existing storage code is unchanged.
+
 ## D-024: large-library backup
 
 A real Brave/Windows run (241 files, 165 books, new storage) ended with **Backup all failing on V8's string limit**.
@@ -51,6 +60,7 @@ used by Backup all, recovery files, Import, Compare and the original-storage dow
 | Footnote lands at the caret | tested incl. emulations | not tested | **confirmed, collapsed caret** (Run 3); selected word **unconfirmed** |
 | Other toolbar tools at the caret, numbering between notes, Cancel, hardware shortcut | tested | not tested | **unconfirmed** ([DEVICE_TESTING.md §E](DEVICE_TESTING.md#e-footnotes-and-the-toolbar-on-the-ipad)) |
 | Whole-library single record > ~127 MiB | **refused** (that build) | **accepted** (170 MB) | **accepted** (170 MB) |
+| D-024 backup of a >1 GB real library (5 then 9 parts) | tested synthetic to 1 GB | **owner-reported: generated and downloaded**; files not inspected, restore not tried | not tested |
 | One edit at 91 MB, original vs new storage | 336-377 ms vs 3-5 ms | 904 ms vs 11 ms | original storage **not yet measured on the iPad** |
 
 Evidence and provenance: [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md) (owner-reported;

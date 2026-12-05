@@ -36,7 +36,7 @@ js/merge.js          merge planning and restore validation; pure, runs in Node t
 js/store.js          record layout (split/join/diff) for the new storage; pure, runs in Node too
 js/storage-v2.js     the experimental separate-record storage; off by default
 js/diag.js           optional local caret diagnostics (?diag=1); positions only, no network
-tests/               fixtures, engine and browser suites (never published)
+tests/               fixtures, engine and browser suites (never published); tests/design/ = measurements for D-025/D-026, not in run-all
 css/styles.css       all styling, themed with CSS custom properties
 sw.js                service worker: network first, cache as offline fallback
 manifest.webmanifest PWA manifest

@@ -1,7 +1,7 @@
 # Status
 
 **Branch:** `claude/library-manager` · **Base:** `main` at `a2926cd`
-**Updated:** 2026-12-05 · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
+**Updated:** 2026-12-05 (second session) · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
 the previously approved version. `CACHE_VERSION` is v30.
@@ -19,6 +19,19 @@ Verified in Node and **headless Chromium on Linux only** (the browser suite `bac
 1 GB library through the app; 700 MB and 1.1 GB in Node). **Not verified on Brave/Windows or the iPad** — see
 [DEVICE_TESTING.md §L](DEVICE_TESTING.md#l-large-backups-and-restores-on-brave-windows-and-the-ipad). The manifest
 CSV/JSON download failure is **not reproduced** (D-024 addendum): downloads now report failures visibly.
+
+## Real-device result for D-024 (owner-reported, 2026-12-05) — [Run 4](DEVICE_TEST_RESULTS.md#run-4--d-024-backups-on-brave--windows-2026-12-05-owner-reported)
+
+| Evidence kind | What |
+| --- | --- |
+| **Owner-reported (real device)** | On Brave/Windows, after D-024: a **five-part** backup, then (after expanding the library) a **nine-part backup over 1 GB**, were generated and downloaded. Inventory as reported: **649 books and collections, 9,396 chapters, ~24.4 million words, 2,199 image elements** (not independently counted) |
+| **Verified here (synthetic, headless Chromium / Node on Linux)** | Backup, read-back, restore into an empty library and re-backup of 636 MB and 1,002 MB libraries; checksums catch a one-byte change; see D-024 addendum |
+| **Not established** | Restoring any real backup on any device; restore into a nonempty >1 GB library; independent checksum verification; **original-document conversion fidelity**; iPad behaviour; memory, timing and prompts on the device; whether the manifest-download failure persists |
+
+**Design consequence:** the real library is already >1 GB and growing, and sits on the experimental storage. The open risk is
+no longer "can it be backed up" but **"can it be restored or merged into safely"**. Proposed, **not built**: [D-025](DECISIONS.md)
+(staged, generation-based restore and consolidation), [D-026](DECISIONS.md) (lazy loading, S3, built on the same record access)
+and [PHASE3_METADATA.md](PHASE3_METADATA.md) (book metadata, gated on D-025's protections). All three are for the owner's review.
 
 ## Start here (for a fresh session)
 
@@ -288,6 +301,16 @@ untested.
 
 **3 · Saving still rewrites the whole library** (439 ms and 391 MB of heap at
 91 MB). Not failing; part of the same decision as blocker 1.
+
+**4 · Proposals awaiting the owner's decision (2026-12-05), none implemented.**
+[D-025](DECISIONS.md): staged, generation-based restore/merge (approve direction; approve P1 only; accept ≈2× temporary disk;
+say whether a second profile/device exists for the first real run). [D-026](DECISIONS.md): lazy loading in phases L0–L4 (L0
+is app-only and low risk). [PHASE3_METADATA.md](PHASE3_METADATA.md): book metadata, gated on D-025 P1 and D-026 L1.
+**Measured baseline that motivates them** (headless Chromium on Linux, synthetic 650-book libraries; not a device result): the app
+holds the whole library (heap ≈ 1.0× its size: 0.5 / 1 / 2 GB → 0.53 / 1.04 / 2.0 GB); opening a same-size backup to compare or import
+raises that to ≈ 2×, and the memory is **not released** when the dialog closes, so compare-then-import reaches ≈ 3×. A 1.5 GB library
+loaded and backed up, then **crashed the tab** on opening its backup after a comparison. More than half of start-up time is parsing
+chapter HTML only to print word counts. Backup all completed at every size tried (up to 2 GB, 16 files).
 
 ## Carried-forward risks
 

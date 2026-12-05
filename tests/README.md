@@ -46,3 +46,8 @@ vectors and the legitimate content that must survive), `fixtures/scale-library.j
 All results are headless Chromium on Linux. They say nothing about iPad or Safari.
 
 Device testing (laptop and iPad): see [../docs/DEVICE_TESTING.md](../docs/DEVICE_TESTING.md).
+
+## Design measurements (not suites)
+
+`tests/design/` holds the prototypes and footprint measurements behind D-025 and D-026. They are not run by `run-all.js`, change no app
+code, and say nothing about devices. See [design/README.md](design/README.md).
