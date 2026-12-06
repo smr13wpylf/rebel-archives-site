@@ -1,6 +1,6 @@
 # Proposal: "Saved" only after the IndexedDB transaction completes
 
-**Status: regression suite S1–S12 WRITTEN and run on the unfixed code (baseline in §5.1); the fix is NOT implemented and awaits approval.** Proposal written 2026-12-06 at the owner's request; suite approved the same day. Decision record:
+**Status: IMPLEMENTED (2026-12-06) after the baseline was returned and the owner said to continue. Suite S1–S12: 33 failures on the unfixed code (§5.1), 119 passed / 0 failed on the fixed code (§5.2).** Proposal written 2026-12-06 at the owner's request; suite approved the same day. Decision record:
 [D-029](DECISIONS.md). Separately scoped from D-025 P2, the launcher and every storage change: it touches the status label's logic in `js/app.js`
 and nothing in the storage layer.
 
@@ -98,18 +98,18 @@ every text the label shows, as `first-edit.js` already does.
 | S11 | **Write-count and bytes unchanged** | 8 | same edits before/after the fix: same transaction count, same record counts, same stored digest |
 | S12 | **Stale `Saved` after chapter open** | 1, 3 | open a chapter while a write is in flight and while failed: label correct (today it forces "Saved") |
 
-Order of work: write S1–S12 (**done**) → show they fail where expected on the unfixed code (**done**, §5.1) → implement (awaits approval) → all green → full regression → report.
+Order of work: write S1–S12 (**done**) → show they fail where expected on the unfixed code (**done**, §5.1) → implement (**done**, §5.2) → all green (**done**) → full regression (§5.2) → report.
 
 ### 5.1 Baseline findings (suite written, run on the UNFIXED code; headless Chromium on Linux, synthetic libraries)
 
-Suite: [tests/browser/save-status.browser.js](../tests/browser/save-status.browser.js) (`ONLY=s1,s5`, `MODES=legacy|v2`). It is **not** in `run-all.js` and must not be until the fix lands, because it fails today by design.
+Suite: [tests/browser/save-status.browser.js](../tests/browser/save-status.browser.js) (`ONLY=s1,s5`, `MODES=legacy|v2`). It was kept out of `run-all.js` until the fix landed; it is in it now.
 
 **Method.** One ordered log per page, with a single sequence counter: every text the label is given (an instance-level `textContent` accessor, so two changes in one task are not merged), every read-write transaction on the library database
 (created / completed / aborted, and how many records it really put), and every request to save (each keystroke, or an announced action). The rule (`tests/lib/save-status-log.js`, tested by S0 on eight synthetic logs): **"Saved" is true only if no write transaction is open and every
 request is covered by a write that was created after it, completed, and put something.** That covers queued, overlapping and collapsed writes (an edit typed during a write is not covered by that write), aborted writes, a put that threw (a "complete" with zero puts does not count), delayed completion (the app is handed `oncomplete` 700–1200 ms late; the label must follow the app's own write promise), and a write held behind a staged restore.
 The restore's own lock records (`meta/op`) are not counted as editor writes.
 
-**Result: 83 passed, 34 failed, all 34 are premature-"Saved" findings.** Both storages. (8 of the passes are the detector checking itself.)
+**Result (unfixed code): 86 passed, 33 failed; all 33 are premature-"Saved" findings.** Both storages; identical on repeat. (10 of the passes are the detector checking itself.) *Correction to the first baseline (83 / 34):* the detector now ignores a label replaced by a different one **within the same synchronous task** (under 2 ms, nothing logged between), because it is never painted and nobody can have read it. That removed exactly one finding, **S7** (a stale tab: "Saved" and "Not saved" are set in the same task because the blocked storage rejects instantly), which is therefore a guard, not a failure; every other finding is unchanged (re-run on the unfixed code to confirm).
 
 | Test | Original storage | New storage | Label path seen today |
 | --- | --- | --- | --- |
@@ -119,7 +119,7 @@ The restore's own lock records (`meta/op`) are not counted as editor writes.
 | S4 edit typed while a write runs | FAIL (2 premature) | FAIL (2) | `Saving… > Saved > Saving… > Saved` |
 | S5 aborted write; thrown `QuotaExceededError` | FAIL, FAIL | FAIL, FAIL | `Saving… > Saved > Not saved` |
 | S6 conflicting tab | n/a (new storage only) | FAIL (both tabs) | A: `Saving… > Saved`; B: `Saving… > Saved > Not saved` |
-| S7 stale tab after a staged switch | n/a | FAIL | `Saving… > Saved > Not saved`, nothing written |
+| S7 stale tab after a staged switch | n/a | pass (the "Saved" lasts under 1 ms and is never painted) | `Saving… > Saved > Not saved`, nothing written |
 | S8 unsaved content after failure | FAIL | FAIL | `Saving… > Saved > Not saved` |
 | S9 add chapter / rename book / delete chapter | FAIL ×3 | FAIL ×3 | add and delete show **only** `Saved`, never `Saving…` |
 | S10 write held behind a staged restore | n/a | FAIL ×3 | `Saved > Saving… > Saved` while **no write has been made** |
@@ -134,6 +134,16 @@ write returns the label to "Saved" only after it completes; after that write and
 though the tab is deliberately not writing** (and will not until the restore ends). That is the strongest form of the defect: the label claims a state that, for as long as the hold lasts, is false and not merely early. Nothing is lost silently (the edit is in memory and goes out when the hold is released), but the label should read "Saving…".
 
 **Limits.** Headless Chromium on Linux with an in-memory profile; synthetic libraries; nothing here is Brave, Windows or an iPad. The suite's detector measures the label against the transaction events of the running page; it cannot prove the physical disk write finished (nothing in the browser can).
+
+### 5.2 The fix, and its results (fixed code; headless Chromium on Linux, synthetic libraries)
+
+**Change (`js/app.js`; `sw.js` `CACHE_VERSION` v34 → v35; nothing else):** a counter `inflight` (writes handed to storage and not yet settled) and one function `refreshSaveStatus()` that is the only place that says "Saved": "Not saved" stays while `storageFailed`; "Saving…" while `dirty` or `inflight > 0`; otherwise "Saved".
+`persist()` counts a write when it queues one (calls collapsed into a waiting write are not counted twice), shows "Saving…" at once, releases the count when that write settles **either way**, and a completed write ends a failure. `commitBooks()` (import/merge/restore) counts too, without changing how it reports to its own dialog.
+`flushSave()` and `selectChapter()` no longer force "Saved"; they call `refreshSaveStatus()`. No change to the storage layer, to save timing (debounce, flush on hide), to what is written, or to how failures are reported.
+
+**Result: 119 passed, 0 failed** (original and new storage). No premature "Saved" anywhere; every failure path reads `Saving… > Not saved`; S10's held write reads `Saving…` and never "Saved" while held; add and delete chapter now say `Saving…` and then `Saved` after completion. Guards unchanged and passing: recovery, alert, failed styling, typed text kept in editor and in "Backup all", conflicting/stale tabs write nothing. **S11: write counts identical to the baseline** (3 writes of 1 record original; 3 of 3 new). The full existing regression is run with this change (see STATUS). One observable difference remains by design, not a defect: after "Add chapter" the label can be `Saved` for a fraction of a millisecond before `Saving…` inside the same task (never painted).
+
+**Not done (each its own decision):** a leave-with-unsaved-work prompt, retry, hung-write timeout, new wording.
 
 ## 6. Risks
 

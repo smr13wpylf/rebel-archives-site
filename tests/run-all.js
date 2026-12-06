@@ -35,6 +35,7 @@ const suites = [
   ['browser', 'browser/generations.browser.js'],
   ['browser', 'browser/staged.browser.js'],
   ['browser', 'browser/staged-crash.browser.js'],
+  ['browser', 'browser/save-status.browser.js'],
   ['browser', 'browser/privacy.browser.js'],
   ['browser', 'browser/service-worker.browser.js'],
   ['browser', 'browser/device-check.browser.js']

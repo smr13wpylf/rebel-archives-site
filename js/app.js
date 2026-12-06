@@ -148,15 +148,33 @@
      rapid edits collapse into one. */
   var writeQueued = false;
 
+  /* "Saved" is a fact about three things and is said only by refreshSaveStatus() (D-029): no edit still waiting in the editor
+     (`dirty`), no write handed to storage and not yet settled (`inflight`: counted when persist() or commitBooks() is called,
+     released when that write's promise settles, whatever the outcome), and no failure left unrecovered (`storageFailed`).
+     A write queued behind another, held behind a staged restore, or collapsed into a waiting one therefore reads "Saving…" until
+     the write that covers it has completed, never "Saved" early. */
+  var inflight = 0;
+
+  function refreshSaveStatus() {
+    if (storageFailed) return;                          // "Not saved" stays until a write actually succeeds
+    if (dirty || inflight > 0) setSaveStatus('Saving…', true);
+    else setSaveStatus('Saved');
+  }
+
   function persist() {
     if (writeQueued) return writeChain;
     writeQueued = true;
+    inflight++;
+    refreshSaveStatus();
     writeChain = writeChain.then(function () {
       writeQueued = false;
       return backend.save(db);
     }).then(function () {
-      if (storageFailed) { storageFailed = false; setSaveStatus('Saved'); }
-    }).catch(function (err) {
+      inflight--;
+      storageFailed = false;                            // a completed write is the only thing that ends a failure
+      refreshSaveStatus();
+    }, function (err) {
+      inflight--;
       reportStorageFailure(err);
     });
     return writeChain;
@@ -1578,7 +1596,7 @@
     renderNotesPanel();
     renderChapterList();
     updateCounters();
-    if (!storageFailed) setSaveStatus('Saved');      // opening a chapter must not hide that the last save failed
+    refreshSaveStatus();                             // opening a chapter must not hide a failed save, nor claim "Saved" while a write is still running
     // On a narrow screen the sidebar sits over the page: picking a chapter
     // means you want to read it, so get out of the way.
     if (narrowLayout()) closeSidebar();
@@ -1642,7 +1660,7 @@
     } finally {
       refreshActiveChapterRow();
       updateCounters();
-      if (!storageFailed) setSaveStatus('Saved');
+      refreshSaveStatus();
     }
   }
 
@@ -5001,6 +5019,9 @@
       });
     });
     writeChain = result.catch(function () { /* the caller handles it; keep the queue alive */ });
+    inflight++; refreshSaveStatus();                    // a library-wide write is a write: the editor's label must not say "Saved" meanwhile
+    var settled = function () { inflight--; refreshSaveStatus(); };
+    result.then(settled, settled);
     return result;
   }
 

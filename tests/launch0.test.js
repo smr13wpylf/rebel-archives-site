@@ -101,10 +101,79 @@ f = base(); f.braveExe = null;
 check('Brave missing -> attention', has(f, 'attention', /Brave was not found/));
 f = base(); f.appShortcuts = [];
 check('no app shortcut -> unknown (not a failure)', has(f, 'unknown', /No installed-app shortcut/));
-check('tests not run -> unknown', has(base(), 'unknown', /windowless-start test was not run/) && has(base(), 'unknown', /temporary-listener test was not run/));
-f = base(); f.vbscript = true; f.bind = [{ ok: true, label: 'loopback 127.0.0.1' }, { ok: false, label: 'LAN address 192.168.1.183', error: 'EACCES' }];
-check('test results reported', has(f, 'ok', /windowless start through wscript works/) && has(f, 'attention', /LAN address 192\.168\.1\.183: FAILED \(EACCES\)/));
+check('tests not run -> unknown', has(base(), 'unknown', /hidden-start test was not run/) && has(base(), 'unknown', /temporary-listener test was not run/));
+f = base(); f.hiddenStart = true; f.bind = [{ ok: true, label: 'loopback 127.0.0.1' }, { ok: false, label: 'LAN address 192.168.1.183', error: 'EACCES' }];
+check('test results reported', has(f, 'ok', /console host started node/) && has(f, 'attention', /LAN address 192\.168\.1\.183: FAILED \(EACCES\)/));
 check('conclusions never name another origin as a fallback', !L.conclude(base()).some(c => /use localhost|try 127\.0\.0\.1|another port instead/i.test(c.text)));
+
+
+console.log('Windows version and Smart App Control');
+const w11 = L.parseWindowsRelease('10.0.22631'), w10 = L.parseWindowsRelease('10.0.19045');
+check('build 22631 is Windows 11 and has Smart App Control', w11.name === 'Windows 11' && w11.smartAppControlExists, JSON.stringify(w11));
+check('build 19045 is Windows 10 (no Smart App Control)', w10.name === 'Windows 10' && !w10.smartAppControlExists);
+check('build 22000 is Windows 11 but predates Smart App Control (22H2 = 22621)', L.parseWindowsRelease('10.0.22000').name === 'Windows 11' && !L.parseWindowsRelease('10.0.22000').smartAppControlExists);
+check('unparseable release -> null', L.parseWindowsRelease('x') === null && L.parseWindowsRelease(null) === null);
+const REG = '\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy\r\n    VerifiedAndReputablePolicyState    REG_DWORD    0x1\r\n    ProductName    REG_SZ    Windows 10 Pro\r\n';
+const rq = L.parseRegQuery(REG);
+check('reg query: DWORD and string values', L.regNumber(rq.VerifiedAndReputablePolicyState) === 1 && rq.ProductName.value === 'Windows 10 Pro', JSON.stringify(rq));
+check('regNumber: decimal, missing, garbage', L.regNumber({ value: '7' }) === 7 && L.regNumber(undefined) === null && L.regNumber({ value: 'abc' }) === null);
+check('SAC state words', L.sacState(0) === 'off' && L.sacState(1) === 'on' && L.sacState(2) === 'evaluation' && L.sacState(null) === 'unknown' && L.sacState(9) === 'unknown');
+const IPC = ['Windows IP Configuration', '', 'Wireless LAN adapter Wi-Fi:', '', '   Connection-specific DNS Suffix  . : lan', '   DHCP Enabled. . . . . . . . . . . : Yes', '   IPv4 Address. . . . . . . . . . . : 192.168.1.183(Preferred) ', '   Lease Obtained. . . . . . . . . . : Sunday, December 6, 2026 9:00:00 AM', '   Lease Expires . . . . . . . . . . : Monday, December 7, 2026 9:00:00 AM', '', 'Ethernet adapter Ethernet 2:', '', '   DHCP Enabled. . . . . . . . . . . : No', '   IPv4 Address. . . . . . . . . . . : 10.0.0.5(Preferred) ', ''].join('\r\n');
+const ipc = L.parseIpconfigAll(IPC);
+check('ipconfig: two adapters, DHCP yes/no, address without "(Preferred)"', ipc.length === 2 && ipc[0].ipv4[0] === '192.168.1.183' && ipc[0].dhcp === true && ipc[1].dhcp === false && /December 7/.test(ipc[0].leaseExpires), JSON.stringify(ipc));
+check('ipconfig in another language yields nothing rather than a wrong answer', L.parseIpconfigAll('Konfiguracja IP\r\n').length === 0);
+
+console.log('.lnk files read as bytes');
+/* a minimal Shell Link (MS-SHLLINK) with an ID list, LinkInfo (local base path), and unicode string data, built here from the format description */
+function buildLnk(o) {
+  const hdr = Buffer.alloc(76); hdr.writeUInt32LE(0x4c, 0);
+  let flags = 0x01 | 0x02 | 0x80; if (o.relativePath) flags |= 0x08; if (o.workingDir) flags |= 0x10; if (o.args) flags |= 0x20; if (o.icon) flags |= 0x40;
+  hdr.writeUInt32LE(flags, 20);
+  const idl = Buffer.alloc(2 + 6); idl.writeUInt16LE(6, 0);                          // an opaque ID list of 6 bytes
+  const base = Buffer.from(o.target + '\0', 'latin1'), suffix = Buffer.from('\0', 'latin1');
+  const li = Buffer.alloc(28 + base.length + suffix.length);
+  li.writeUInt32LE(li.length, 0); li.writeUInt32LE(28, 4); li.writeUInt32LE(1, 8); li.writeUInt32LE(0, 12); li.writeUInt32LE(28, 16); li.writeUInt32LE(0, 20); li.writeUInt32LE(28 + base.length, 24);
+  base.copy(li, 28); suffix.copy(li, 28 + base.length);
+  const str = v => { const b = Buffer.from(v, 'utf16le'), c = Buffer.alloc(2); c.writeUInt16LE(v.length, 0); return Buffer.concat([c, b]); };
+  const parts = [hdr, idl, li]; if (o.relativePath) parts.push(str(o.relativePath)); if (o.workingDir) parts.push(str(o.workingDir)); if (o.args) parts.push(str(o.args)); if (o.icon) parts.push(str(o.icon));
+  return Buffer.concat(parts);
+}
+const APPID = 'abcdefghijklmnopabcdefghijklmnop';
+const lnk = L.parseLnk(buildLnk({ target: 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe', relativePath: '..\\brave.exe', workingDir: 'C:\\x', args: '--profile-directory="Default" --app-id=' + APPID, icon: 'C:\\i.ico' }));
+check('target, arguments, working folder and icon are read', lnk && /brave\.exe$/.test(lnk.target) && lnk.workingDir === 'C:\\x' && lnk.icon === 'C:\\i.ico' && lnk.args.includes('--app-id=' + APPID), JSON.stringify(lnk));
+check('the arguments feed the app-id parser', eq(L.parseAppShortcutArgs(lnk.args), { profile: 'Default', appId: APPID }));
+check('non-ASCII arguments survive', L.parseLnk(buildLnk({ target: 'C:\\a.exe', args: '--x=\u00e9\u2014' })).args === '--x=\u00e9\u2014');
+check('a shortcut without arguments reads as null args', L.parseLnk(buildLnk({ target: 'C:\\a.exe' })).args === null);
+check('not a shortcut / truncated -> null, never a throw', L.parseLnk(Buffer.from('hello')) === null && L.parseLnk(null) === null && L.parseLnk(buildLnk({ target: 'C:\\a.exe', args: 'x' }).subarray(0, 90)) === null);
+check('highest Brave version from folder names', L.highestVersion(['Dictionaries', '126.1.67.116', '131.1.73.89', '9.1.1.1', 'brave.exe']) === '131.1.73.89' && L.highestVersion([]) === null);
+
+console.log('conclusions about Smart App Control');
+const base2 = () => Object.assign({}, (function () { return { isWindows: true, expectedOrigin: null, expectedHostIp: null, addresses: [], listeners: [], idbOrigins: [], appShortcuts: [], networkCategories: [] }; }()));
+let g = base2(); g.windows = w11; g.sac = 'on'; g.ownerReportedWindows = 'Windows 10';
+check('SAC on -> attention that scripts and locally built programs are expected to be blocked', has(g, 'attention', /Smart App Control is ON.*\.cmd, \.vbs, \.ps1/));
+check('Windows 11 versus the reported Windows 10 is called out', has(g, 'attention', /reported Windows 10.*reports Windows 11/));
+g = base2(); g.windows = w10; g.sac = 'unknown'; g.ownerReportedWindows = 'Windows 10';
+check('Windows 10 as reported -> no mismatch, SAC state unknown', !has(g, 'attention', /reported Windows 10/) && has(g, 'unknown', /Smart App Control state could not be read/));
+g = base2(); g.sac = 'evaluation'; check('evaluation mode is treated as on', has(g, 'attention', /EVALUATION/));
+g = base2(); g.sac = 'off'; check('off is ok and notes it cannot be re-enabled', has(g, 'ok', /off.*cannot|does not let it be turned back on/i) || has(g, 'ok', /Smart App Control is off/));
+g = base2(); g.psLanguageMode = 'ConstrainedLanguage'; check('constrained PowerShell is reported', has(g, 'attention', /ConstrainedLanguage/));
+g = base2(); g.nodeSigned = true; check('a signed node.exe is reported ok', has(g, 'ok', /node\.exe carries a valid signature/));
+g = base2(); g.nodeSigned = false; check('an unsigned node.exe is flagged', has(g, 'attention', /did not report a valid signature/));
+g = base2(); g.hiddenStart = true; g.flash = false; check('hidden start worked, no flash', has(g, 'ok', /console host started node.*no flash/));
+g = base2(); g.hiddenStart = false; check('hidden start failed -> minimised console named as the fallback', has(g, 'attention', /minimised console/));
+
+
+console.log('Smart App Control compatibility of what is shipped (launcher acceptance criterion 20)');
+{
+  const fs = require('fs'), path = require('path');
+  const FORBIDDEN = /\.(exe|dll|com|scr|msi|cmd|bat|ps1|psm1|psd1|vbs|vbe|wsf|wsh|hta|jse|jar|lnk)$/i;
+  const bad = []; (function walk(d) { fs.readdirSync(d, { withFileTypes: true }).forEach(e => { const q = path.join(d, e.name); if (e.isDirectory()) walk(q); else if (FORBIDDEN.test(e.name)) bad.push(path.relative(path.join(__dirname, '..'), q)); }); }(path.join(__dirname, '..', 'tools')));
+  check('nothing under tools/ is an executable or a Windows script (Smart App Control would block it)', bad.length === 0, bad.join(', '));
+  const src = fs.readFileSync(path.join(__dirname, '..', 'tools', 'launch0', 'diagnose.js'), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+  check('the diagnostic starts no script host, shell script or compiler', !/wscript|cscript|mshta|csc\.exe|\.vbs|\.cmd|\.bat|\.ps1|cmd\.exe/i.test(src));
+  check('it starts only named signed system programs, node and brave-free probes', Array.from(src.matchAll(/\bsh\(\s*['"]([^'"]+)['"]/g)).every(m => ['reg', 'ipconfig', 'netstat', 'tasklist', 'netsh', 'git', 'powershell.exe'].includes(m[1])));
+  check('PowerShell is used only through the best-effort helper, never as a required step', (src.match(/powershell\.exe/g) || []).length === 1);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -1,23 +1,28 @@
 /* LAUNCH-0: a read-only diagnostic for the Windows launcher proposal (docs/LAUNCHER_PROPOSAL.md, D-028).
-   One action:   node tools/launch0/diagnose.js        (or double-click run-diagnostic.cmd)
+   Run it with Node, which is signed software you already have installed (nothing else is needed):
+       node tools/launch0/diagnose.js
+   It is deliberately NOT a .cmd, .vbs or .ps1 file. The first attempt, run-diagnostic.cmd, was blocked by Smart App Control (a real-device
+   compatibility failure, recorded in docs/DEVICE_TEST_RESULTS.md): unsigned scripts started through the Windows shell are untrusted.
+   A signed node.exe reading this file as data is not a script launch. Everything it asks of Windows goes through signed system programs
+   (ipconfig, netstat, tasklist, netsh, reg, clip) or, at most, inline PowerShell cmdlets; where one is blocked it says so and carries on.
 
    What it does by default (READ-ONLY, no listener, nothing installed, no configuration changed):
-     - looks at this computer: Windows/Node versions, network addresses (and whether each comes from DHCP), network category, firewall state;
-     - looks at who is listening on ports 8081, 8082 and 8090, with what command, and asks that server (a plain GET of /sw.js on your own
-       machine) which app version it serves;
+     - Windows version and build (Smart App Control exists only on Windows 11), the Smart App Control state, PowerShell's language mode,
+       and whether node.exe and brave.exe carry valid signatures;
+     - network addresses (and whether each comes from DHCP), firewall state; the network category when PowerShell allows it;
+     - who is listening on ports 8081, 8082 and 8090, with what command, and which app version a plain GET of /sw.js on your own machine reports;
      - finds Brave, lists its profile FOLDER NAMES and, for the working profile, the NAMES of the folders under IndexedDB, which spell out
        exactly which origins hold stored data (e.g. http_192.168.1.183_8081). It never opens, copies or reads any file inside those folders;
-     - finds installed Brave web-app shortcuts (Start Menu / Desktop) and the arguments they use;
-     - checks the tools a launcher could rely on (PowerShell, csc.exe, wscript, git).
+     - finds installed Brave web-app shortcuts (.lnk files read as bytes: no script, no COM) and the arguments they use.
    It then ASKS before each of two optional tests, described here and again on screen:
      TEST 1  temporary listeners: for about one second each, on a port the operating system chooses (NOT 8081/8082/8090), on 127.0.0.1,
              on 0.0.0.0 and on each private LAN address; each is connected to once from this same program and closed at once. Nothing is served.
-     TEST 2  windowless start: writes a 3-line probe into a new folder under your temp directory, runs it through wscript with a hidden window,
-             checks that it ran, and deletes the folder. It asks you whether any window flashed.
+     TEST 2  windowless start: asks the signed Windows console host (conhost.exe --headless) to run node on a 1-line probe file in a new folder
+             under your temp directory, checks the probe ran, deletes the folder, and asks whether any window flashed. No script, no shortcut is created.
    It never reads manuscripts, never touches a browser profile's contents, never writes anywhere but your temp directory (the report, and TEST 2's
    probe folder), and contacts nothing but this computer. The report is copied to your clipboard and saved to
    %TEMP%\writing-studio-launch0-report.txt. It contains private LAN addresses, folder names and file sizes; read it before you send it.
-   Options: --no-prompt (skip both tests)  --bind-test  --windowless-test  --expect <url>  --brave <path>  --profile <folder> */
+   Options: --no-prompt (skip both tests)  --bind-test  --windowless-test  --pause  --expect <url>  --brave <path>  --profile <folder> */
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), net = require('net'), http = require('http'), dns = require('dns'), cp = require('child_process'), readline = require('readline');
 const L = require('./lib.js');
@@ -92,6 +97,31 @@ function ask(question) {
   const lk = await new Promise(r => dns.lookup('localhost', { all: true }, (e, a) => r(e ? [] : a)));
   note('"localhost" resolves to: ' + (lk.map(a => a.address).join(', ') || 'unknown'));
 
+  head('Windows, Smart App Control and signatures');
+  {
+    const rel = L.parseWindowsRelease(os.release());
+    f.windows = rel; f.ownerReportedWindows = 'Windows 10';
+    if (isWin) {
+      const cv = L.parseRegQuery(sh('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'], 15000));
+      const prod = cv.ProductName && cv.ProductName.value, disp = (cv.DisplayVersion && cv.DisplayVersion.value) || (cv.ReleaseId && cv.ReleaseId.value), ubr = L.regNumber(cv.UBR);
+      f.windowsDisplay = [disp ? 'version ' + disp : '', cv.EditionID ? cv.EditionID.value : '', ubr !== null ? 'revision ' + ubr : ''].filter(Boolean).join(', ');
+      note('os.release(): ' + os.release() + '  ->  ' + (rel ? rel.name + ' build ' + rel.build : 'not understood'));
+      note('Registry product name: ' + (prod || 'unreadable') + (prod && rel && rel.name === 'Windows 11' && /Windows 10/.test(prod) ? '  (Windows 11 keeps saying "Windows 10" here on many builds; the build number above is what counts)' : ''));
+      if (f.windowsDisplay) note('Release: ' + f.windowsDisplay);
+      const ci = L.parseRegQuery(sh('reg', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy', '/v', 'VerifiedAndReputablePolicyState'], 15000));
+      const n = L.regNumber(ci.VerifiedAndReputablePolicyState);
+      f.sac = n === null ? 'unknown' : L.sacState(n);
+      note('Smart App Control (registry VerifiedAndReputablePolicyState = ' + (n === null ? 'not readable' : n) + '): ' + f.sac);
+      const mode = (ps('$ExecutionContext.SessionState.LanguageMode', 20000) || '').trim();
+      if (mode) { f.psLanguageMode = mode; note('PowerShell language mode: ' + mode); } else note('PowerShell language mode: could not be read (PowerShell may be blocked)');
+      const sigOf = exe => { const o = L.normalizePsJson(ps('$s=Get-AuthenticodeSignature -LiteralPath "' + exe + '"; [pscustomobject]@{Status=[string]$s.Status;Signer=[string]$s.SignerCertificate.Subject} | ConvertTo-Json', 30000))[0]; return o || null; };
+      const nodeSig = sigOf(process.execPath);
+      if (nodeSig) { f.nodeSigned = nodeSig.Status === 'Valid'; note('node.exe signature: ' + nodeSig.Status + (nodeSig.Signer ? ' (' + nodeSig.Signer.replace(/,.*$/, '') + ')' : '')); } else note('node.exe signature: could not be checked');
+      if (fs.existsSync(BRAVE_EXE)) { const bs = sigOf(BRAVE_EXE); if (bs) { f.braveSigned = bs.Status === 'Valid'; note('brave.exe signature: ' + bs.Status + (bs.Signer ? ' (' + bs.Signer.replace(/,.*$/, '') + ')' : '')); } }
+      note('This program is running as a plain JavaScript file read by the signed node.exe: if you can read this line, Smart App Control did not block that.');
+    } else note('(not Windows: version and Smart App Control are not inspected) ' + (rel ? rel.name : os.release()));
+  }
+
   head('Network addresses');
   const ifs = os.networkInterfaces();
   Object.keys(ifs).forEach(name => (ifs[name] || []).forEach(a => {
@@ -99,22 +129,24 @@ function ask(question) {
     f.addresses.push({ iface: name, address: a.address, netmask: a.netmask, private: L.isPrivateIPv4(a.address), linkLocal: L.isLinkLocal(a.address), cgnat: L.isCgnat(a.address), virtual: L.looksVirtual(name) });
   }));
   if (isWin) {
-    const ips = L.normalizePsJson(ps('Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias,IPAddress,@{n="PrefixOrigin";e={[string]$_.PrefixOrigin}},@{n="LeaseHours";e={[math]::Round($_.ValidLifetime.TotalHours,1)}} | ConvertTo-Json'));
-    ips.forEach(r => { const a = f.addresses.filter(x => x.address === r.IPAddress)[0]; if (a) { a.origin = /manual/i.test(r.PrefixOrigin) ? 'static/manual' : /dhcp/i.test(r.PrefixOrigin) ? 'DHCP' : String(r.PrefixOrigin); a.leaseHours = r.LeaseHours; } });
-    const dh = L.normalizePsJson(ps('Get-NetIPInterface -AddressFamily IPv4 | Select-Object InterfaceAlias,@{n="Dhcp";e={[string]$_.Dhcp}} | ConvertTo-Json'));
-    f.addresses.forEach(a => { const d = dh.filter(x => x.InterfaceAlias === a.iface)[0]; if (d && !a.origin) a.origin = /^enabled$/i.test(String(d.Dhcp)) ? 'DHCP' : 'static/manual'; });
-    f.networkCategories = L.normalizePsJson(ps('Get-NetConnectionProfile | Select-Object InterfaceAlias,@{n="NetworkCategory";e={[string]$_.NetworkCategory}} | ConvertTo-Json')).map(r => ({ iface: r.InterfaceAlias, category: String(r.NetworkCategory) }));
+    const ad = L.parseIpconfigAll(sh('ipconfig', ['/all'], 20000));
+    ad.forEach(x => x.ipv4.forEach(ip => { const a = f.addresses.filter(y => y.address === ip)[0]; if (a) { a.origin = x.dhcp === true ? 'DHCP' : x.dhcp === false ? 'static/manual' : undefined; a.leaseExpires = x.leaseExpires || null; a.leaseObtained = x.leaseObtained || null; } }));
+    const cats = L.normalizePsJson(ps('Get-NetConnectionProfile | Select-Object InterfaceAlias,@{n="NetworkCategory";e={[string]$_.NetworkCategory}} | ConvertTo-Json', 25000));
+    f.networkCategories = cats.map(r => ({ iface: r.InterfaceAlias, category: String(r.NetworkCategory) }));
+    if (!cats.length) note('Network category (Private/Public) could not be read here (it needs PowerShell cmdlets); check Settings > Network & internet > your connection > Network profile type.');
   }
   if (!f.addresses.length) note('No non-loopback IPv4 address found.');
-  f.addresses.forEach(a => note(a.address + '  on "' + a.iface + '"  ' + [a.origin, a.leaseHours != null ? 'lease ' + a.leaseHours + ' h left' : '', a.private ? 'private' : 'NOT private', a.linkLocal ? 'LINK-LOCAL (no network)' : '', a.cgnat ? 'carrier-grade NAT' : '', a.virtual ? 'looks virtual' : ''].filter(Boolean).join(', ')));
+  f.addresses.forEach(a => note(a.address + '  on "' + a.iface + '"  ' + [a.origin, a.leaseExpires ? 'lease expires ' + a.leaseExpires : '', a.private ? 'private' : 'NOT private', a.linkLocal ? 'LINK-LOCAL (no network)' : '', a.cgnat ? 'carrier-grade NAT' : '', a.virtual ? 'looks virtual' : ''].filter(Boolean).join(', ')));
   f.networkCategories.forEach(c => note('Network "' + c.iface + '" is categorised ' + c.category + (/public/i.test(c.category) ? '  (Windows blocks inbound connections by default on Public)' : '')));
   if (expectedHostIp) note('Expected working address ' + expectedHostIp + ': ' + (f.addresses.some(a => a.address === expectedHostIp) ? 'assigned now' : 'NOT assigned now'));
   if (isWin) {
-    const fw = ps('Get-NetFirewallProfile | Select-Object Name,@{n="Enabled";e={[string]$_.Enabled}} | ConvertTo-Json');
-    if (fw) note('Windows Firewall profiles: ' + L.normalizePsJson(fw).map(p => p.Name + '=' + (/true/i.test(String(p.Enabled)) ? 'on' : 'off')).join(', '));
-    const rules = ps('Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like "*node.exe" } | ForEach-Object { $r = $_ | Get-NetFirewallRule; [pscustomobject]@{Program=$_.Program;Enabled=[string]$r.Enabled;Direction=[string]$r.Direction;Action=[string]$r.Action;Profile=[string]$r.Profile} } | ConvertTo-Json', 40000);
-    const rr = L.normalizePsJson(rules);
-    note(rr.length ? 'Firewall rules naming node.exe: ' + rr.map(r => redact(r.Program) + ' [' + r.Direction + '/' + r.Action + '/profile ' + r.Profile + ']').join('; ') : 'No firewall rule naming node.exe was found (Windows may ask the first time a server listens beyond this computer).');
+    const st = sh('netsh', ['advfirewall', 'show', 'allprofiles', 'state'], 20000);
+    if (st) { const prof = []; let cur = null; st.split(/\r?\n/).forEach(l => { const h = /^(\w+) Profile Settings/.exec(l.trim()); if (h) cur = h[1]; const m = /^State\s+(\w+)/.exec(l.trim()); if (m && cur) prof.push(cur + '=' + m[1].toLowerCase()); }); note('Windows Firewall profiles: ' + (prof.join(', ') || 'unreadable')); }
+    const rules = sh('netsh', ['advfirewall', 'firewall', 'show', 'rule', 'name=all', 'dir=in', 'verbose'], 60000);
+    if (rules) {
+      const found = []; rules.split(/\r?\n\r?\n/).forEach(block => { if (/Program:\s+.*node\.exe/i.test(block)) { const g = k => ((new RegExp('^' + k + ':\\s+(.*)$', 'mi')).exec(block) || [])[1] || '?'; found.push(redact(g('Program').trim()) + ' [' + g('Action').trim() + ', profiles ' + g('Profiles').trim() + ', enabled ' + g('Enabled').trim() + ']'); } });
+      note(found.length ? 'Inbound firewall rules naming node.exe: ' + found.join('; ') : 'No inbound firewall rule naming node.exe was found (Windows may ask the first time a server listens beyond this computer).');
+    } else note('Firewall rules could not be listed.');
   }
 
   head('Ports 8081 (working), 8082 (sandbox), 8090 (control panel)');
@@ -150,7 +182,7 @@ function ask(question) {
   head('Brave');
   f.braveExe = fs.existsSync(BRAVE_EXE) ? BRAVE_EXE : null;
   note('Executable: ' + (f.braveExe ? redact(f.braveExe) : 'NOT FOUND at ' + redact(BRAVE_EXE)));
-  if (isWin && f.braveExe) { f.braveVersion = (ps('(Get-Item "' + f.braveExe + '").VersionInfo.ProductVersion') || '').trim() || null; note('Version: ' + (f.braveVersion || 'unknown')); }
+  if (f.braveExe) { try { f.braveVersion = L.highestVersion(fs.readdirSync(path.dirname(f.braveExe))); } catch (e) { /* none */ } note('Version (from its folder name): ' + (f.braveVersion || 'unknown')); }
   if (isWin) { const t = sh('tasklist', ['/FI', 'IMAGENAME eq brave.exe', '/FO', 'CSV', '/NH'], 15000); const n = t ? (t.match(/brave\.exe/gi) || []).length : 0; note('Brave is ' + (n ? 'running now (' + n + ' processes)' : 'not running now')); }
   const userData = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'BraveSoftware', 'Brave-Browser', 'User Data') : null;
   f.userData = userData;
@@ -179,21 +211,17 @@ function ask(question) {
     } else note('No IndexedDB folder in the working profile.');
   }
   if (isWin) {
-    const sc = L.normalizePsJson(ps('$s=New-Object -ComObject WScript.Shell; Get-ChildItem -Recurse -Filter *.lnk -Path @("$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs","$env:USERPROFILE\\Desktop","$env:PUBLIC\\Desktop") -ErrorAction SilentlyContinue | ForEach-Object { $l=$s.CreateShortcut($_.FullName); if ($l.Arguments -match "app-id") { [pscustomobject]@{Name=$_.BaseName;Target=$l.TargetPath;Args=$l.Arguments} } } | ConvertTo-Json', 45000));
-    sc.forEach(s => { const a = L.parseAppShortcutArgs(s.Args); if (a && /brave/i.test(s.Target || '')) f.appShortcuts.push({ name: s.Name, profile: a.profile, appId: a.appId, target: redact(s.Target) }); });
-    note('Installed Brave web-app shortcuts: ' + (f.appShortcuts.length ? '' : 'none found'));
-    f.appShortcuts.forEach(s => note('   "' + s.name + '"  profile=' + s.profile + '  app-id=' + s.appId));
+    const roots = [process.env.APPDATA && path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), process.env.ProgramData && path.join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), process.env.USERPROFILE && path.join(process.env.USERPROFILE, 'Desktop'), process.env.PUBLIC && path.join(process.env.PUBLIC, 'Desktop')].filter(Boolean);
+    let seen = 0; const walk = (d, depth) => { let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; } es.forEach(e => { const q = path.join(d, e.name); if (e.isDirectory()) { if (depth < 4) walk(q, depth + 1); } else if (/\.lnk$/i.test(e.name) && seen++ < 3000) { let b; try { b = fs.readFileSync(q); } catch (x) { return; } const l = L.parseLnk(b); const a = l && L.parseAppShortcutArgs(l.args); if (a) f.appShortcuts.push({ name: e.name.replace(/\.lnk$/i, ''), profile: a.profile, appId: a.appId, target: l.target ? redact(l.target) : (l.relativePath || null) }); } }); };
+    roots.forEach(r => walk(r, 0));
+    note('Installed Brave/Chromium web-app shortcuts (read as bytes; no script): ' + (f.appShortcuts.length ? '' : 'none found'));
+    f.appShortcuts.forEach(s => note('   "' + s.name + '"  profile=' + s.profile + '  app-id=' + s.appId + (s.target ? '  target=' + s.target : '')));
   }
 
   head('Tools a launcher could rely on');
-  if (isWin) {
-    const sysroot = process.env.SystemRoot || 'C:\\Windows';
-    const has = p => fs.existsSync(p);
-    note('PowerShell: ' + (sh('powershell.exe', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], 15000) || 'not found').trim());
-    note('wscript.exe: ' + (has(path.join(sysroot, 'System32', 'wscript.exe')) ? 'present' : 'absent'));
-    note('csc.exe (C# compiler shipped with Windows): ' + (has(path.join(sysroot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')) ? 'present' : 'absent'));
-    note('git: ' + (sh('git', ['--version'], 8000) || 'not found').trim());
-  } else note('(Windows only)');
+  note('Node.js ' + process.version + ' (signed, already installed): the proposed launcher is JavaScript run by it.');
+  if (isWin) note('git: ' + (sh('git', ['--version'], 8000) || 'not found').trim());
+  else note('(Windows only)');
 
   /* ------------------------------ optional tests ------------------------------ */
   head('Optional tests (asked separately; both are described above and below)');
@@ -217,19 +245,19 @@ function ask(question) {
     note('(Reaching the server from the iPad also depends on the firewall and the network category; that cannot be tested from this computer.)');
   } else note('TEST 1 (temporary listeners): skipped');
 
-  if (isWin && (flag('windowless-test') || await ask('\nTEST 2: write a 3-line probe into a new folder under ' + redact(os.tmpdir()) + ', run it through wscript with a hidden window, check it ran, delete the folder. Run it?'))) {
+  if (isWin && (flag('windowless-test') || await ask('\nTEST 2: ask the signed Windows console host to run node hidden (conhost.exe --headless) on a 1-line probe file in a new folder under ' + redact(os.tmpdir()) + ', check it ran, delete the folder. No script is run and no shortcut is created. Run it?'))) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-launch0-'));
     try {
-      const probe = path.join(dir, 'probe.js'), mark = path.join(dir, 'ran.txt'), vbs = path.join(dir, 'start.vbs');
-      fs.writeFileSync(probe, 'require("fs").writeFileSync(' + JSON.stringify(mark) + ', "node ran hidden, pid " + process.pid);\n');
-      fs.writeFileSync(vbs, 'Set sh = CreateObject("WScript.Shell")\r\nsh.Run """' + process.execPath + '"" ""' + probe + '""", 0, True\r\n');
+      const probe = path.join(dir, 'probe.js'), mark = path.join(dir, 'ran.txt');
+      fs.writeFileSync(probe, 'require("fs").writeFileSync(' + JSON.stringify(mark) + ', "node ran, pid " + process.pid);\n');
       const t = Date.now();
-      sh('wscript.exe', ['//nologo', vbs], 20000);
-      f.vbscript = fs.existsSync(mark);
-      note('wscript hidden start: ' + (f.vbscript ? 'worked (' + (Date.now() - t) + ' ms)' : 'did NOT run') + '.');
-      if (f.vbscript) { const flash = await ask('While that ran, did any black or blue window flash on screen?'); f.flash = flash; note('You reported a window flash: ' + (flash ? 'YES' : 'no / not noticed')); }
+      sh(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'conhost.exe'), ['--headless', process.execPath, probe], 20000);
+      f.hiddenStart = fs.existsSync(mark);
+      note('conhost --headless start of node: ' + (f.hiddenStart ? 'worked (' + (Date.now() - t) + ' ms)' : 'did NOT run') + '.');
+      if (f.hiddenStart) { const flash = await ask('While that ran, did any extra window flash on screen?'); f.flash = flash; note('You reported a window flash: ' + (flash ? 'YES' : 'no / not noticed')); }
+      note('(This is a proxy: the real test is a shortcut that starts the launcher, which belongs to LAUNCH-1a and is checked by you then.)');
     } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* temp */ } }
-  } else note('TEST 2 (windowless start): skipped');
+  } else note('TEST 2 (hidden start): skipped');
 
   head('What this means');
   L.conclude(f).forEach(c => out((c.level === 'ok' ? '  [ok]        ' : c.level === 'attention' ? '  [ATTENTION] ' : '  [unknown]   ') + c.text));
@@ -239,5 +267,6 @@ function ask(question) {
   const report = L.asciiOnly(lines.join('\r\n'));
   const file = path.join(os.tmpdir(), 'writing-studio-launch0-report.txt');
   try { fs.writeFileSync(file, report); out('Report saved to ' + redact(file)); } catch (e) { out('(could not save the report file)'); }
+  if (flag('pause') && process.stdin.isTTY) await ask('\nPress Enter to close.');
   if (isWin) { try { cp.execFileSync('clip', { input: report, windowsHide: true }); out('The report is also on your clipboard: paste it into the chat.'); } catch (e) { out('(could not copy to the clipboard; open the file above)'); } }
 })().catch(e => { console.error('The diagnostic itself failed: ' + (e && e.stack || e)); process.exit(1); });

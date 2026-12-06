@@ -101,10 +101,107 @@ function redactPath(text, home, user) {
 
 function asciiOnly(s) { return String(s).replace(/[^\x09\x0a\x0d\x20-\x7e]/g, '?'); }
 
+/* ---------- Windows version and Smart App Control (added after the first real-device run: SAC blocked run-diagnostic.cmd) ---------- */
+
+/* `os.release()` on Windows is "10.0.<build>". Windows 11 reports major 10 as well; the build number (22000 and up) is what tells them apart. */
+function parseWindowsRelease(release) {
+  var m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(release || ''));
+  if (!m) return null;
+  var build = Number(m[3]);
+  return { major: Number(m[1]), minor: Number(m[2]), build: build, name: build >= 22000 ? 'Windows 11' : (Number(m[1]) === 10 ? 'Windows 10' : 'Windows ' + m[1] + '.' + m[2]), smartAppControlExists: build >= 22621 };
+}
+
+/* `reg query <key> /v <name>` (or /s) -> { name: { type, value } }. Only values, never data from a browser profile. */
+function parseRegQuery(text) {
+  var out = {};
+  String(text || '').split(/\r?\n/).forEach(function (line) {
+    var m = /^\s{2,}(\S.*?)\s{2,}(REG_[A-Z_]+)\s*(.*)$/.exec(line);
+    if (m) out[m[1]] = { type: m[2], value: m[3] };
+  });
+  return out;
+}
+function regNumber(entry) {
+  if (!entry) return null;
+  var v = String(entry.value).trim();
+  var n = /^0x[0-9a-f]+$/i.test(v) ? parseInt(v, 16) : /^\d+$/.test(v) ? parseInt(v, 10) : NaN;
+  return isFinite(n) ? n : null;
+}
+/* VerifiedAndReputablePolicyState: 0 off, 1 on (enforcing), 2 evaluation. The numbers come from community sources, not Microsoft's pages; treated as such. */
+function sacState(n) {
+  return n === 0 ? 'off' : n === 1 ? 'on' : n === 2 ? 'evaluation' : 'unknown';
+}
+
+/* `ipconfig /all` (English labels) -> adapters with their IPv4 address and DHCP facts. Other languages simply yield no facts, which is reported as unknown. */
+function parseIpconfigAll(text) {
+  var adapters = [], cur = null;
+  String(text || '').split(/\r?\n/).forEach(function (line) {
+    var head = /^(\S.*adapter .*):\s*$/i.exec(line);
+    if (head) { cur = { name: head[1].replace(/^.*adapter\s+/i, ''), ipv4: [], dhcp: null, leaseObtained: null, leaseExpires: null }; adapters.push(cur); return; }
+    if (!cur) return;
+    var kv = /^\s+(.+?)[ .]*:\s*(.*)$/.exec(line);
+    if (!kv) return;
+    var k = kv[1].toLowerCase(), v = kv[2].trim();
+    if (/^ipv4 address/.test(k)) cur.ipv4.push(v.replace(/\(.*\)$/, ''));
+    else if (/^dhcp enabled/.test(k)) cur.dhcp = /^yes/i.test(v);
+    else if (/^lease obtained/.test(k)) cur.leaseObtained = v;
+    else if (/^lease expires/.test(k)) cur.leaseExpires = v;
+  });
+  return adapters;
+}
+
+/* Windows .lnk files (MS-SHLLINK), read without COM or PowerShell: target (when stored), relative path, arguments, working directory, icon. */
+function parseLnk(buf) {
+  try {
+    if (!buf || buf.length < 76 || buf.readUInt32LE(0) !== 0x4c) return null;
+    var flags = buf.readUInt32LE(20), pos = 76, unicode = !!(flags & 0x80), out = { target: null, name: null, relativePath: null, workingDir: null, args: null, icon: null };
+    if (flags & 0x01) pos += 2 + buf.readUInt16LE(pos);
+    if (flags & 0x02) {
+      var lsize = buf.readUInt32LE(pos), lflags = buf.readUInt32LE(pos + 8);
+      var cstr = function (off) { var e = off; while (e < buf.length && buf[e] !== 0) e++; return buf.toString('latin1', off, e); };
+      if (lflags & 1) out.target = cstr(pos + buf.readUInt32LE(pos + 16)) + cstr(pos + buf.readUInt32LE(pos + 24));
+      pos += lsize;
+    }
+    var str = function () { var n = buf.readUInt16LE(pos); pos += 2; var v; if (unicode) { v = buf.toString('utf16le', pos, pos + n * 2); pos += n * 2; } else { v = buf.toString('latin1', pos, pos + n); pos += n; } return v; };
+    if (flags & 0x04) out.name = str();
+    if (flags & 0x08) out.relativePath = str();
+    if (flags & 0x10) out.workingDir = str();
+    if (flags & 0x20) out.args = str();
+    if (flags & 0x40) out.icon = str();
+    return out;
+  } catch (e) { return null; }
+}
+
+/* Highest version-numbered folder under Brave's Application folder (its version, from names only) */
+function highestVersion(names) {
+  var best = null;
+  (names || []).forEach(function (n) {
+    if (!/^\d+(\.\d+){2,3}$/.test(n)) return;
+    var p = n.split('.').map(Number);
+    if (!best || cmp(p, best.p) > 0) best = { n: n, p: p };
+  });
+  return best ? best.n : null;
+  function cmp(a, b) { for (var i = 0; i < Math.max(a.length, b.length); i++) { var d = (a[i] || 0) - (b[i] || 0); if (d) return d; } return 0; }
+}
+
 /* The plain-words conclusions, from what was found. Each is { level: 'ok'|'attention'|'unknown', text }. Pure, so it is tested. */
 function conclude(f) {
   var out = [];
   var add = function (level, text) { out.push({ level: level, text: text }); };
+
+  // this computer: Windows version and Smart App Control (a real run on the owner's laptop was blocked by it)
+  if (f.windows) {
+    add('ok', 'Windows build: ' + f.windows.name + ' (build ' + f.windows.build + (f.windowsDisplay ? ', ' + f.windowsDisplay : '') + ').');
+    if (f.ownerReportedWindows && f.ownerReportedWindows !== f.windows.name) add('attention', 'You reported ' + f.ownerReportedWindows + ' earlier; this computer reports ' + f.windows.name + '. The reported build is what the diagnostic read; Smart App Control exists only on Windows 11 (22H2 and later).');
+  }
+  if (f.sac) {
+    if (f.sac === 'on') add('attention', 'Smart App Control is ON (enforcing). Unsigned scripts and programs are expected to be blocked: a launcher must not depend on .cmd, .vbs, .ps1 or on a program compiled here. A signed, installed program (Node, Brave) running JavaScript files as data is the design that does not need an exception.');
+    else if (f.sac === 'evaluation') add('attention', 'Smart App Control is in EVALUATION mode: it is learning and may turn itself on or off. Treat it as on.');
+    else if (f.sac === 'off') add('ok', 'Smart App Control is off (note: Windows does not let it be turned back on without resetting the PC).');
+    else add('unknown', 'Smart App Control state could not be read from the registry; check Windows Security > App & browser control > Smart App Control.');
+  } else if (f.isWindows) add('unknown', 'Smart App Control state was not read.');
+  if (f.psLanguageMode) add(/constrained/i.test(f.psLanguageMode) ? 'attention' : 'ok', 'PowerShell language mode: ' + f.psLanguageMode + (/constrained/i.test(f.psLanguageMode) ? ' (script enforcement is active; inline cmdlets still work, but COM objects and most .NET calls do not).' : '.'));
+  if (f.nodeSigned === true) add('ok', 'node.exe carries a valid signature, so Windows trusts it to run; the JavaScript files it runs are data to it, not scripts for a Windows script host.');
+  else if (f.nodeSigned === false) add('attention', 'node.exe did not report a valid signature: this changes the Smart App Control picture and must be looked at.');
 
   // which origin holds the library
   var origins = (f.idbOrigins || []);
@@ -153,11 +250,11 @@ function conclude(f) {
   add(f.braveExe ? 'ok' : 'attention', f.braveExe ? 'Brave found at ' + f.braveExe + (f.braveVersion ? ' (version ' + f.braveVersion + ')' : '') + '.' : 'Brave was not found at the expected path.');
   if (f.appShortcuts && f.appShortcuts.length) add('ok', 'Installed Brave web app shortcut(s): ' + f.appShortcuts.map(function (s) { return '"' + s.name + '" (profile ' + (s.profile || '?') + ')'; }).join('; ') + '.');
   else if (f.isWindows) add('unknown', 'No installed-app shortcut (with --app-id) was found in the Start Menu or Desktop folders; the app may be launched another way.');
-  add(f.vbscript === true ? 'ok' : f.vbscript === false ? 'attention' : 'unknown', f.vbscript === true ? 'A windowless start through wscript works here.' : f.vbscript === false ? 'wscript/VBScript did not run here; the windowless start would need another mechanism.' : 'The windowless-start test was not run.');
+  add(f.hiddenStart === true ? 'ok' : f.hiddenStart === false ? 'attention' : 'unknown', f.hiddenStart === true ? 'The signed console host started node with no window of its own (conhost --headless)' + (f.flash === true ? ', but you saw a window flash.' : f.flash === false ? ' and you saw no flash.' : '.') : f.hiddenStart === false ? 'conhost --headless did not run node here; a windowless start would need another mechanism (a minimised console is the supported fallback).' : 'The hidden-start test was not run.');
   if (f.bind) {
     f.bind.forEach(function (b) { add(b.ok ? 'ok' : 'attention', 'Temporary listener on ' + b.label + ': ' + (b.ok ? 'allowed and reachable from this computer.' : 'FAILED (' + b.error + ').')); });
   } else add('unknown', 'The temporary-listener test was not run.');
   return out;
 }
 
-module.exports = { parseNetstat, parseTasklist, parseIdbFolder, parseExcludedRanges, inExcluded, normalizePsJson, isPrivateIPv4, isLinkLocal, isCgnat, looksVirtual, parseCacheVersion, parseLocalState, parseAppShortcutArgs, redactPath, asciiOnly, conclude, splitHostPort };
+module.exports = { parseWindowsRelease, parseRegQuery, regNumber, sacState, parseIpconfigAll, parseLnk, highestVersion, parseNetstat, parseTasklist, parseIdbFolder, parseExcludedRanges, inExcluded, normalizePsJson, isPrivateIPv4, isLinkLocal, isCgnat, looksVirtual, parseCacheVersion, parseLocalState, parseAppShortcutArgs, redactPath, asciiOnly, conclude, splitHostPort };

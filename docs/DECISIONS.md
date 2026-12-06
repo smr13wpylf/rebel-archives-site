@@ -6,16 +6,16 @@ writes the next line of code.
 
 ---
 
-## D-029 · "Saved" only after the IndexedDB transaction completes — proposal approved for TESTS ONLY (S1–S12 written; fix NOT implemented) — 2026-12-06
+## D-029 · "Saved" only after the IndexedDB transaction completes — IMPLEMENTED (S1–S12 written first; fix applied after the baseline was returned) — 2026-12-06
 
-**Status: the owner approved writing the regression suite S1–S12 first and returning the baseline before any fix. Done: [tests/browser/save-status.browser.js](../tests/browser/save-status.browser.js), baseline measured on the unfixed code (below). The fix is not written and awaits approval.** Full text: [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md).
+**Status: the owner approved the suite first and the baseline before any fix; after the baseline was returned the owner said to continue the fix. Done: suite, baseline, fix. 33 failures on the unfixed code; 119 passed / 0 failed on the fixed code, both storages.** Full text: [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md).
 
 **Finding (P2, measured).** `flushSave()` sets "Saved" in a `finally` block right after *queueing* the write, and `selectChapter()` also forces "Saved"; the label is therefore shown 4–13 ms (an ordinary edit)
 to 200–390 ms (the first save after a recount) before the transaction's `complete`. A later failure flips it to "Not saved", so nothing is lost silently, but it contradicts the rule that a save is reported
 only after `oncomplete`.
 
 **Baseline (unfixed code, headless Chromium on Linux, synthetic libraries; both storages; two full runs gave identical outcomes).** The suite records one ordered log of every label change and every read-write transaction and applies one rule: "Saved" is true only if no write transaction is open and every requested save
-is covered by a write that was *created after it, completed, and put something*. **34 checks fail, all of them premature-"Saved" findings; 83 pass (8 prove the detector itself; the rest are guards).**
+is covered by a write that was *created after it, completed, and put something*. **33 checks fail, all of them premature-"Saved" findings; 86 pass (10 prove the detector itself; the rest are guards).** (A first count of 34/83 included S7; the detector now ignores a label replaced within the same synchronous task, as unpainted, and S7 became a guard.)
 It detects the defect in: a plain save (S1), the first save after a recount (S2; 42 records in the new storage), a delayed completion (S3), edits typed during a write (S4: two premature "Saved"), an aborted write and a thrown quota error (S5: label path `Saving… > Saved > Not saved`),
 a conflicting tab (S6), a stale tab after a staged switch (S7), content kept after failure (S8), add/rename/delete chapter (S9: add and delete never say "Saving…" at all), **a write held behind a staged restore (S10: the label says "Saved" while the write is held and nothing has been written)**,
 opening a chapter during a write (S12a) and after a failure (S12b). Guards that pass before and after: recovery after a failure returns to "Saved" only after completion, the alert, the failed class, the typed text kept in the editor and in "Backup all", the next write stores the earlier unsaved text, a conflicting tab writes nothing,
@@ -24,13 +24,13 @@ opening a chapter while failed keeps "Not saved". S11 pins today's write counts 
 **Proposed decision (unchanged).** The label is a function of `dirty`, a new `inflight` write counter and `storageFailed`: "Not saved" if failed; "Saving…" if dirty or any write is unresolved; otherwise "Saved". One
 function, `refreshSaveStatus()`, is the only place allowed to write "Saved". No change to the storage layer, to save timing, to what is written, or to how failures are reported.
 
-**Not decided here.** A "leaving with unsaved work" prompt, automatic retry, hung-write timeout, new wording. Each needs its own decision. **Fix not implemented.**
+**Decision as built.** `inflight` counter + `refreshSaveStatus()` as the only writer of "Saved" (see the proposal §5.2); `persist()` and `commitBooks()` count; `flushSave()`/`selectChapter()` no longer force "Saved"; `CACHE_VERSION` v35. **Not decided here:** a leaving-with-unsaved-work prompt, automatic retry, hung-write timeout, new wording; each needs its own decision.
 
 ---
 
-## D-028 · A Windows launcher and update manager with two separate environments — PROPOSAL revision 2; LAUNCH-0 (read-only diagnostic) approved, written and tested in the container, awaiting the owner's run — 2026-12-06
+## D-028 · A Windows launcher and update manager with two separate environments — PROPOSAL revision 3; LAUNCH-0 attempt 1 FAILED on the real device (Smart App Control), version 2 written, awaiting the owner's run — 2026-12-06
 
-**Status: revision 2 after the owner's origin correction and launcher preferences. LAUNCH-1 is NOT approved.** Full text: [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md). Diagnostic: [tools/launch0](../tools/launch0/README.md) (51 parser/conclusion tests pass; the Windows-only commands run for the first time on the owner's machine).
+**Status: revision 3. LAUNCH-1 is NOT approved.** Revision 2 followed the owner's origin correction and launcher preferences; revision 3 follows a **real-device failure: Smart App Control blocked `tools/launch0/run-diagnostic.cmd` on the owner's laptop** ([recorded](DEVICE_TEST_RESULTS.md)). Full text: [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md). Diagnostic: [tools/launch0](../tools/launch0/README.md) (51 parser/conclusion tests pass; the Windows-only commands run for the first time on the owner's machine).
 
 **The deciding fact (corrected).** A library lives in the browser's storage for one origin (scheme + host + port) in one browser profile. The owner's working library is at **`http://192.168.1.183:8081`** (the laptop's LAN address), *not* `localhost`; `localhost:8081`, `127.0.0.1:8081` and the LAN address are three different libraries. Build folders and servers can change freely; **the exact origin and profile must not.**
 
@@ -42,6 +42,14 @@ function, `refreshSaveStatus()`, is the only place allowed to write "Saved". No 
 5. Port conflicts are reported (who, what is unchanged), never resolved by killing another process or changing the address.
 
 **Needs the owner's decision.** Run LAUNCH-0 and share the report; the optional flag-driven Sandbox badge in the app (`?env=sandbox`, would be its own small change, **not implemented**); DHCP reservation versus static address; control window in Brave app mode versus default browser. The working origin is plain `http` on a LAN address (probably not a secure context: no service worker, no `navigator.storage`); noted, **unverified**, does not change the design. **Nothing in the launcher beyond the diagnostic is implemented; nothing touches the owner's working origin.**
+
+**Addendum, revision 3 (Smart App Control).** Owner requirement: Smart App Control stays on, no exceptions or disabled protections; *the finished launcher must work with normal Windows protections enabled.*
+1. **Ruled out** because they are unsigned scripts or locally built programs: `.cmd`, `.bat`, `.ps1`, `.vbs` through `wscript`, and the C# `csc.exe` launcher. The earlier `wscript` windowless start is withdrawn.
+2. **What is allowed without any exception: signed software already installed, running our files as data** (`node.exe`, `brave.exe`, signed Windows tools). This is a new reason for the Node design. It is expected, not verified; the revised diagnostic is the first test.
+3. **Windowless start** becomes a locally made shortcut (`.lnk`, not a script) to signed programs only: `conhost.exe --headless node.exe launcher.js` (undocumented flag; to be tested), else a hidden `Start-Process` through inline PowerShell (may flash), else a minimised console (documented, guaranteed). The launcher writes the shortcuts itself once (`--make-shortcuts`; the only terminal use, once). **No `.vbs`, no `wscript`.**
+4. **The launcher must not depend on PowerShell** (it may be in Constrained Language Mode): `ipconfig`, `netstat`, `tasklist`, `netsh`, `reg` and `.lnk` files read as bytes instead.
+5. **Nothing shipped is an executable or Windows script** (a static test enforces it); acceptance criteria 19–25 added. **Code signing is not proposed**: published prices are about US$9.99/month (Microsoft Artifact Signing; individual eligibility reported as US/Canada only, unconfirmed), about US$129/year (individual certificate), about US$65/month (cloud HSM); a valid signature does not guarantee reputation; a private root is a security exception (rejected).
+6. **LAUNCH-0 version 2** runs as `node tools/launch0/diagnose.js` and reads the Windows build (Smart App Control exists only on Windows 11; the owner had reported Windows 10; **unresolved until the report arrives**), the Smart App Control state, PowerShell's language mode and the signatures of `node.exe` and `brave.exe`. 80 tests pass here; the Windows commands run for the first time on the owner's machine.
 
 ---
 

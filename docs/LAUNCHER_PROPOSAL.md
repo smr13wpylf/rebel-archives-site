@@ -1,9 +1,9 @@
 # Proposal: a Windows launcher and update manager for Writing Studio
 
-**Status: PROPOSAL, revision 2, for review. Nothing here is built, installed or tested on Windows.** Revision 2 (2026-12-06) replaces the first draft after the owner's
-**origin correction** (the working library is at the laptop's LAN address, not `localhost`), the owner's launcher preferences, and the approval of **LAUNCH-0** (a read-only diagnostic,
-[tools/launch0](../tools/launch0/README.md), written and tested in the container; **not yet run on the owner's computer**). Decision record: [D-028](DECISIONS.md). Roadmap: [TASKS.md](TASKS.md), item "LAUNCH".
-The separately scoped fix for the premature "Saved" label is [its own proposal](SAVE_STATUS_FIX_PROPOSAL.md) (D-029).
+**Status: PROPOSAL, revision 3, for review. Nothing here is built, installed or tested on Windows.** Revision 3 (2026-12-06) responds to a **real-device failure: Smart App Control blocked the first LAUNCH-0 diagnostic
+(`run-diagnostic.cmd`) on the owner's laptop** ([recorded](DEVICE_TEST_RESULTS.md)). Requirement from the owner: *the finished launcher must work with normal Windows security protections enabled* (Smart App Control stays on; no exceptions; nothing disabled). It changes the
+windowless-start mechanism, rules out two options, and adds acceptance criteria (§10, items 19–25) and a signing assessment (§11). Revision 2 (earlier the same day) had answered the owner's **origin correction** (the working library is at the laptop's LAN address, not `localhost`) and launcher preferences.
+Decision record: [D-028](DECISIONS.md). Roadmap: [TASKS.md](TASKS.md), item "LAUNCH". The separately scoped fix for the premature "Saved" label is [its own proposal](SAVE_STATUS_FIX_PROPOSAL.md) (D-029).
 
 ## 1. The problem, in the owner's words, and the brief
 
@@ -37,20 +37,37 @@ Not `localhost`. It is not in the build folder and not on the server. Consequenc
 7. The live site (GitHub Pages) is yet another origin with its own library; no launcher can share a library between origins.
 8. The server holds **no library data**. Stopping it cannot lose a manuscript; "safe shutdown" is about not interrupting an *update* and not leaving the port held.
 
+## 2A. Smart App Control (real-device failure, and what follows from it)
+
+**Observed (owner, real device):** Smart App Control blocked `run-diagnostic.cmd`. Recorded in [DEVICE_TEST_RESULTS.md](DEVICE_TEST_RESULTS.md). **Open discrepancy:** Smart App Control exists only on Windows 11 (22H2 and later); the owner had reported Windows 10. I cannot verify the version from here.
+The diagnostic's next version reads the build number itself (build 22000 and up is Windows 11); by hand it is Settings > System > About, and Windows Security > App & browser control > Smart App Control shows On / Evaluation / Off.
+
+**What the public documentation says (sources at the end; none of it is a test on your machine):**
+* Smart App Control blocks apps that are unsigned or whose signature is invalid, unless Microsoft's cloud reputation service already knows and trusts them; **there is no per-app bypass**; the only alternatives are asking the developer to sign or turning the feature off, and **turning it off is one-way** (it cannot be turned back on without resetting the PC), which is why the owner is right to refuse that.
+* Smart App Control covers **scripts** as well as programs: code loaded by the operating system loader *and by script engines*; many script types from an untrusted origin are blocked when started through the Windows shell (a double-click). A script file extracted from a downloaded ZIP carries a "Mark of the Web" from the download.
+* Microsoft's own wording differs by feature: App Control for Business does not directly control `cmd.exe` batch files but controls what they launch, and puts PowerShell in **Constrained Language Mode** when script enforcement is active. What exactly blocked a `.cmd` here (unsigned, Mark of the Web, or both) is **not established**.
+* Signed software can still be blocked while it has no reputation (community reports, unverified), and locally built programs are unsigned: **Smart App Control is documented as a poor fit for building and running your own executables.**
+
+**What follows for the design (inferred, and testable by the revised diagnostic):**
+1. **Ruled out:** anything that is an unsigned script run by a Windows script host or shell: `.cmd`, `.bat`, `.ps1`, `.vbs`/`.wsf` through `wscript`; and anything built on your machine: the C# `csc.exe` launcher (Option C below). Not because they are impossible to write, but because the only ways to run them are the exceptions you have ruled out.
+2. **What can work without any exception:** *signed software that you already have, running our files as data.* `node.exe` (signed by the OpenJS Foundation, expected to verify as valid), `brave.exe` (signed by Brave), and the signed Windows tools (`ipconfig`, `netstat`, `reg`, `conhost`…). A `.js` file is not a script for a Windows script host; it is input to a signed program, and that is how you start `serve.js` today. **This is a reason for the Node design that did not exist in revision 2.**
+   It is **expected**, not verified: the next diagnostic run is the verification (if it prints a report, that route works on your machine).
+3. **Nothing the launcher ships may be an executable or a Windows script.** Its files are `.js`, `.json`, `.html`, `.css` (data to Node and Brave). The shortcut files that start it are `.lnk` shortcuts created on your machine (a downloaded `.lnk` carries the Mark of the Web); they are not scripts, and their targets are signed programs only.
+4. The launcher **must not need PowerShell** at all (it may be in Constrained Language Mode, or blocked): it uses `ipconfig`, `netstat`, `tasklist`, `netsh` and `reg` and reads `.lnk` files as bytes. The diagnostic already does, using PowerShell cmdlets only as a best-effort extra, reported as blocked when blocked.
+
 ## 3. Options considered (Node versus a separate C# server, as asked)
 
 | | Option | One click | No console window | Nothing new to install | Exact LAN origin | Tested in the dev container | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A | Status quo plus a tidier script | no | no | yes | yes | n/a | does not meet the brief |
-| B | Hidden PowerShell | yes | mostly (flash) | yes | yes | no | fragile; poor error reporting |
-| C | Native C# `WritingStudio.exe` built with the `csc.exe` that ships with Windows (`HttpListener`, tray) | yes | yes | yes (unsigned; SmartScreen) | yes, but **`HttpListener` binds a specific IP only with a URL reservation or administrator rights**, a known Windows friction | **no** (only the logic, re-written) | workable, **more fragile for the exact-IP rule**; second language; cannot be tested here |
-| **D** | **Node core**: the `serve.js` idea grown into a launcher (`http` module binds any local IP without administrator rights) | yes | yes, with a `wscript` shim (§4.2) | **yes: Node is installed** | **yes** | **yes, almost completely** (Linux can bind `127.0.0.2` as a stand-in for the LAN address) | **recommended** |
+| B | Hidden PowerShell script (`.ps1`) or `.vbs`/`.cmd` shim | yes | mostly (flash) | **no: unsigned scripts are blocked by Smart App Control** | yes | no | **ruled out** (Smart App Control) |
+| C | Native C# `WritingStudio.exe` built with the `csc.exe` that ships with Windows (`HttpListener`, tray) | yes | yes | **no: unsigned, locally built, so Smart App Control blocks it** | yes, but **`HttpListener` binds a specific IP only with a URL reservation or administrator rights**, a known Windows friction | **no** | **ruled out** (Smart App Control) unless signed (§11) |
+| **D** | **Node core**: the `serve.js` idea grown into a launcher (`http` module binds any local IP without administrator rights) | yes | see §4.2 (a local shortcut to signed programs; **no script host**) | **yes: Node is installed** | **yes** | **yes, almost completely** (Linux can bind `127.0.0.2` as a stand-in for the LAN address) | **recommended** |
 | E | Brave "installed app" launched by the launcher on the same origin and profile | yes | yes | yes | yes | n/a | **adopted as the way the working environment opens** (§4.2) |
 | F | Standalone WebView2/Tauri/Electron | yes | yes | no | **no: new origin, separate library** | no | long-term only (§8) |
 
 **Why D beats C for you.** (1) The one rule that matters most, *bind the exact configured address without special rights*, is plain in Node and awkward in `HttpListener`. (2) Everything except the Windows shell edges (hidden start, launching Brave) is
-**testable here in the container**: refusal when the address is missing, Host checking, conflict detection with a dummy listener, ZIP verification, kill-at-every-step install tests, the zero-outbound-connections check. (3) No second language, no compiler step, no unsigned binary
-(a new `.exe` that opens ports is the thing SmartScreen and antivirus distrust). (4) Least maintenance: the launcher is a few plain JavaScript files in the same repository, readable in the same style as the app. **Costs, stated honestly:** it
+**testable here in the container**: refusal when the address is missing, Host checking, conflict detection with a dummy listener, ZIP verification, kill-at-every-step install tests, the zero-outbound-connections check. (3) No second language, no compiler step, **no unsigned program: every executable involved is signed software you already have, which is what Smart App Control accepts without an exception** (§2A). (4) Least maintenance: the launcher is a few plain JavaScript files in the same repository, readable in the same style as the app. **Costs, stated honestly:** it
 depends on Node staying installed and at a known path (checked at every start, with a plain error if not); and there is no native tray icon without a dependency (see §4.2: a small control window replaces it).
 
 ## 4. Recommended architecture
@@ -82,7 +99,7 @@ depends on Node staying installed and at a known path (checked at every start, w
 
 ```
 %LOCALAPPDATA%\WritingStudio\
-  launcher\                 the launcher's own JavaScript (copied once from a repository ZIP; updated only on your approval)
+  launcher\                 the launcher's own JavaScript (data for node.exe; no executables or scripts; copied once from a repository ZIP; updated only on your approval)
   config.json               { working: {origin, launchUrl, profileDirectory, appId}, sandbox: {origin, userDataDir}, braveExe, nodeExe, keep: 5 }   written once, from the diagnostic's findings, after you confirm
   working.json, sandbox.json   { build: "20261206-1530-b6bee7b" }   pointers, not symlinks
   builds\<date>-<time>-<commit7>\   one folder per approved build: exactly the app files + build.json (hashes, CACHE_VERSION, commit)
@@ -95,9 +112,13 @@ Each server reads its pointer per request, so **switching builds is a file write
 
 ### 4.2 No terminal, one graphical interface
 
-* **Entry:** two shortcuts (Desktop/Start menu): *Writing Studio launcher* (opens the control window) and, if you want them, *My Writing Studio* / *Development Sandbox* (open the control window and start that environment). Their target is
-  `wscript.exe //nologo "%LOCALAPPDATA%\WritingStudio\launcher\start.vbs"`, whose three lines run `node.exe launcher.js` with window style 0 (hidden). No PowerShell, no console. **LAUNCH-0 TEST 2 checks this on your machine before anything is built on it.**
-  Fatal start-up errors (Node missing, control port busy) are shown by the same `.vbs` as a message box, because there is no window yet to show them in.
+* **Entry, revised for Smart App Control (§2A):** the files that start the launcher are **shortcuts (`.lnk`) made on your machine whose targets are only signed programs**; there is **no `.vbs`, `.cmd`, `.ps1` and no `wscript`**. Candidates, in order of preference, all to be *tested on your laptop with Smart App Control on* before any is relied on:
+  1. `C:\Windows\System32\conhost.exe --headless "C:\Program Files\nodejs\node.exe" "%LOCALAPPDATA%\WritingStudio\launcher\launcher.js"`: the signed console host runs node with no window. **Not formally documented by Microsoft** (and a public report says "headless mode is broken" on some builds), so it is a candidate, not a promise; the diagnostic's TEST 2 is the first check.
+  2. `powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden …node.exe…launcher.js"`: documented; may flash for an instant; an inline command (not a script file), but it needs PowerShell allowed and works in Constrained Language Mode only as far as `Start-Process` goes.
+  3. A shortcut straight to `node.exe launcher.js` with *Run: Minimized*: documented and certain to work; **a minimised console window stays in the taskbar** (closing it stops the launcher). This is the guaranteed fallback and it is honest about it.
+  4. Later, if wanted: a Task Scheduler entry (a built-in, signed tool) for hidden start at log-on. That changes system configuration, so it is **not proposed now**.
+  **Who makes the shortcuts:** the launcher writes them itself the first time you run `node launcher.js --make-shortcuts` (a file written locally by Node has no Mark of the Web; the `.lnk` format is plain bytes), or you create them in two clicks in Explorer. **That one command is the only terminal use, once.** In ordinary use you click a shortcut or the app. If the chosen hidden start fails, the launcher falls back to the minimised console rather than failing.
+  Fatal start-up errors (Node missing, control port busy) cannot use a `.vbs` message box any more; they are written to `logs\launcher.log` and shown in the control window the next time it opens, and a failed hidden start leaves the console (candidate 3) visible with the message.
 * **The control window** (the "simple graphical interface"): a page served by the launcher on loopback only (`127.0.0.1:8090`, random per-run token, Host check) and shown by Brave in app mode with its **own throw-away `control-profile`** (so it can never touch your profile). It has:
   **My Writing Studio** [Start · Open · Stop] with its address and status (running / address not available / port busy) and the running build; **Development Sandbox** [Start · Open · Stop] with flag ticks and a SANDBOX badge;
   **Update…** (choose the downloaded ZIP); **Builds** (list, which is working/sandbox, promote); **Network** (the configured address, the addresses the computer has now, DHCP or static, the reservation instructions); **Details** (copyable log).
@@ -145,7 +166,8 @@ It never opens `localhost:8081`.
 | **DHCP changes the address** | refusal with plain words; reservation instructions; library intact at the old address; move only by backup + staged Restore |
 | Port 8081 held by the old PowerShell/`serve.js` server | conflict dialog names it; one-time hand-over; the old command still works as the rollback |
 | Windows Firewall blocks the iPad | the diagnostic reports network category and `node.exe` rules; the launcher explains, never edits |
-| Hidden start fails on this machine | LAUNCH-0 TEST 2 proves `wscript` hidden start before it is relied on; fallback is a 20-line C# stub (not a server) |
+| **Smart App Control blocks something the launcher needs** (real-device failure, §2A) | Everything shipped is data for signed programs; nothing is an executable or a Windows script; every step is verified on your laptop with Smart App Control **on**; no exception is ever requested. If the hidden start is unavailable the minimised console is the fallback. |
+| Hidden start fails on this machine | LAUNCH-0 TEST 2 checks `conhost --headless`; the fallbacks in §4.2 follow; nothing is relied on until you have run it with Smart App Control on |
 | Installed Brave app opens something else | launched with your existing shortcut's profile and app id, or `--app=<exact URL>` in the same profile; both reach the same storage; the first working launch is one you watch (§10, item 1) |
 | Node removed/upgraded | path checked at every start; clear message; launcher holds no data |
 | A launcher bug | it holds no library data; the old server command remains available; nothing is promoted without confirmation; the sandbox comes first |
@@ -155,17 +177,18 @@ It never opens `localhost:8081`.
 
 The earlier questions are answered by your 2026-12-06 messages (address, Node, Brave paths, profile, 8082, five builds, tray acceptable, sandbox badge wanted). Still open:
 
-1. **Run LAUNCH-0** (one double-click) and paste the report: it settles which origins hold data, whether `192.168.1.183` is DHCP, the network category, the firewall, what holds 8081 now, the installed app shortcut, and whether a hidden start works.
+0. **Which Windows is this?** You reported Windows 10; Smart App Control is Windows 11 only. The next diagnostic reads the build number (or: Settings > System > About, and Windows Security > App & browser control > Smart App Control).
+1. **Run LAUNCH-0 version 2** (`node tools/launch0/diagnose.js`; no double-click file any more) and paste the report: it settles which origins hold data, whether `192.168.1.183` is DHCP, the network category, the firewall, what holds 8081 now, the installed app shortcut, and whether `node.exe` and Brave verify as signed, and whether a hidden start works.
 2. **Sandbox badge:** approve the small flag-driven app change (`?env=sandbox`) as its own item (D-030)? Recommended.
 3. Is a **DHCP reservation** for the laptop in your router something you can set (I will give steps once the report shows your adapter), or do you prefer a static address in Windows?
 4. For the **control window**, is "Brave in app mode with its own throw-away profile" acceptable, or would you rather it open in your default browser? (The former cannot touch your library.)
 
 ## 7. Recommended stages, and the next approval gate
 
-* **LAUNCH-0 (approved; diagnostic written and tested in the container; awaiting your run):** read-only; reports facts; two optional temporary tests described separately (§ in its README). **You run it once.**
+* **LAUNCH-0 (approved; attempt 1 FAILED on the real device: Smart App Control blocked `run-diagnostic.cmd`; version 2 written and tested in the container, awaiting your run):** read-only; run as `node tools/launch0/diagnose.js`; reports the Windows build, the Smart App Control state and signatures; two optional temporary tests described separately (its README). **You run it once.**
 * **Gate (needs your decision):** read the LAUNCH-0 report with me, then approve or amend the design above (in particular the exact-address binding and the control-window approach), and decide the badge (§6 Q2).
 * **LAUNCH-1a — engine, sandbox first (container-tested):** config, address-assigned check, exact-address bind, Host check, identity, conflict detection, build pointers, local serving of an already-extracted build; command-line only. Tests: refusal with the address missing, 20 repeated launches, dummy-listener conflict, zero outbound connections. **Never launches the working environment.**
-* **LAUNCH-1b — windowless start and control window:** `start.vbs`, control page, Brave launch of the sandbox (own profile). Windows checklist run by you. Then, only after you have used the sandbox, **My Writing Studio** (exact URL, installed app, your profile), with you watching the first launch and confirming your library appears.
+* **LAUNCH-1b — windowless start and control window:** the shortcut(s) of §4.2 (tested with Smart App Control on), control page, Brave launch of the sandbox (own profile). Windows checklist run by you. Then, only after you have used the sandbox, **My Writing Studio** (exact URL, installed app, your profile), with you watching the first launch and confirming your library appears.
 * **LAUNCH-2 — approved updates and build store;** **LAUNCH-3 — polish** (shortcuts, uninstall = delete the folder, release of the launcher).
 * Nothing touches your working origin until you say so.
 
@@ -206,3 +229,36 @@ Review of this revision; **you run LAUNCH-0 once and share the report**; the dec
 **Compatibility**
 17. The app, its storage, the backup format and every other browser (including iPad Safari) are unchanged; the full existing regression passes; the only app change is the optional `?env=sandbox` badge, with its own tests, if approved.
 18. Everything not run on a real Windows machine is labelled **unverified** in the report.
+
+**Smart App Control and normal Windows protections (owner requirement, added after the real-device failure; each is verified on the owner's laptop with Smart App Control ON, by the owner)**
+19. **Smart App Control stays on.** The launcher, its first-run steps, its updates and its documentation never ask for, and never need: turning Smart App Control or SmartScreen off, an exclusion, trusting a certificate, running as administrator, changing an execution policy, or unblocking a file. A release that needs any of these fails acceptance.
+20. **Nothing shipped is an executable or a Windows script.** A static check over the release's file list (container test) fails on any `.exe .dll .com .scr .msi .cmd .bat .ps1 .psm1 .vbs .vbe .wsf .hta .jse` or other launchable type; the launcher is `.js`, `.json`, `.html`, `.css` and the like, run as data by signed `node.exe` and `brave.exe`.
+21. **Only signed programs are started**, and only the ones the configuration names: `node.exe`, `brave.exe`, and signed Windows system tools (`netstat`, `ipconfig`, `tasklist`, `netsh`, `reg`, `conhost`, `explorer`). The launcher checks at start that `node.exe` and `brave.exe` verify as signed and says so in plain words if not.
+22. **The launcher does not depend on PowerShell.** It works with PowerShell blocked or in Constrained Language Mode (test: every system query has a non-PowerShell path and a "blocked" outcome that continues).
+23. **No terminal in ordinary use; one terminal command, once, is allowed for set-up** (making the shortcuts). A failed hidden start falls back to a minimised console, never to an error or a request for an exception.
+24. The Smart App Control state, the Windows build and the signature status are recorded in the first report, so a block is diagnosable and the result is attributable to the right configuration (Smart App Control on, evaluation, or off).
+25. Everything that works with Smart App Control on is also expected to work with it off; only the on case is the acceptance gate.
+
+## 11. Code signing: what it would take, and why it is not proposed
+
+**Not needed** for the recommended design (§2A: only signed software that is already installed runs, and our files are data). It becomes relevant only if a native `.exe`, a tray icon or a script host entry point is wanted later. Findings, from public pages read on 2026-12-06 (prices change, individual eligibility is the uncertain part; **verify before buying anything**):
+
+| Route | Cost (as published) | Fit |
+| --- | --- | --- |
+| **No signing; signed Node + Brave run our data files** | none | **recommended**; verified by the owner on the laptop |
+| **Microsoft Artifact Signing** (formerly Trusted Signing), Basic plan | **about US$9.99 per month** for up to 5,000 signatures, billed from account creation | cheapest route; **individual identity validation is reported (community, not confirmed) as limited to the USA and Canada and new individual onboarding as paused**; organisations need a verifiable history; whether Smart App Control accepts its certificates is **not confirmed** by what I found |
+| **Individual-validated (IV) certificate**, e.g. SSL.com | **about US$129 per year** (two-year term about US$116 per year); certificates are now capped at about 15 months' validity | needs the key on hardware or a cloud-signing service (extra; a 30-day trial is offered): **recurring cost and an annual renewal chore** |
+| **Cloud HSM signing**, e.g. DigiCert KeyLocker | **about US$65 per month** per certificate (12-month term) | too heavy for a personal tool |
+| Self-signed or a private root you add | free | **is a security exception** (it requires trusting a certificate in the system store) and Smart App Control still requires a trusted public chain: **rejected by your requirement** |
+| Microsoft Store package | developer account fee, review, packaging | reported (community) to bypass Smart App Control; **not proposed**: it removes the "plain files, GitHub Pages, no build step" simplicity |
+
+Also: a valid signature **does not guarantee** that Smart App Control lets a *new* program run; low-reputation signed software has been reported blocked until it is widely used (community reports). **Cost of owning a signed launcher:** about US$120 to US$200 per year at best, the renewal and signing steps in every release, and identity validation. **Recommendation: do not sign; do not ship executables.** If a tray icon is ever wanted, revisit with Artifact Signing if the owner is eligible.
+
+### Sources (read 2026-12-06)
+
+* Microsoft, [Smart App Control FAQ](https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003): untrusted/unsigned apps are blocked; no per-app bypass.
+* Microsoft Learn, [Test your app with Smart App Control](https://learn.microsoft.com/windows/apps/develop/smart-app-control/test-your-app-with-smart-app-control); [Script enforcement](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/design/script-enforcement); [How App Control works with PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/how-app-control-works).
+* Eric Lawrence, [Smart App Control](https://textslashplain.com/2026/04/28/smart-app-control/) (scripts and the Mark of the Web; community analysis).
+* Microsoft, [Artifact Signing pricing](https://azure.microsoft.com/en-us/pricing/details/artifact-signing/), [FAQ](https://learn.microsoft.com/en-us/azure/artifact-signing/faq), and Microsoft Q&A threads on individual eligibility (community).
+* SSL.com, [eSigner pricing](https://ssl.com/guide/esigner-pricing-for-code-signing/); DigiCert, [code signing comparison](https://digicert.com/signing/compare-code-signing-certificates).
+* Microsoft Terminal issue tracker, [conhost headless mode](https://www.github.com/microsoft/terminal/issues/15311) (undocumented flag).

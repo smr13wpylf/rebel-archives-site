@@ -6,10 +6,10 @@
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
 the previously approved version. `CACHE_VERSION` is v34.
 
-## Proposals awaiting review (2026-12-06)
+## Proposals awaiting review, and the D-029 fix (2026-12-06)
 
-* **Windows launcher and update manager, two environments** — [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md) (revision 2), [D-028](DECISIONS.md). The working origin is the LAN address `http://192.168.1.183:8081`; the design binds exactly that, refuses if it is not assigned, never substitutes anything. Recommended: Node core + control window + windowless shim. **LAUNCH-0 (read-only diagnostic) is written and tested here; the owner's run on Windows is the next step.** No LAUNCH-1 code.
-* **"Saved" only after the transaction completes** — [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md), [D-029](DECISIONS.md): regression suite S1–S12 written and **baseline measured on the unfixed code (34 premature-"Saved" findings, 83 passes)**. The fix is not implemented.
+* **Windows launcher and update manager, two environments** — [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md) (revision 2), [D-028](DECISIONS.md). The working origin is the LAN address `http://192.168.1.183:8081`; the design binds exactly that, refuses if it is not assigned, never substitutes anything. Recommended: Node core + control window + windowless shim. **Revision 3 after a real-device failure: Smart App Control blocked the first LAUNCH-0 diagnostic (`.cmd`).** The launcher must work with Smart App Control on; scripts and locally built programs are ruled out; signed Node + Brave running data files is the design; the diagnostic now runs as `node tools/launch0/diagnose.js`. The Windows version (reported 10; Smart App Control is 11-only) is unverified until the owner's run. No LAUNCH-1 code.
+* **"Saved" only after the transaction completes** — [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md), [D-029](DECISIONS.md): **implemented** (headless Chromium on Linux): suite S1–S12 failed 33 checks on the unfixed code and passes 119/0 on the fixed code in both storages; write counts unchanged; `CACHE_VERSION` v35. Real-device check on Brave still to do; iPad unverified.
 * D-025 P2's safety restrictions stand; P3, L1, deletion tooling, migration and any activation in the working library are not started.
 
 ## D-025 P2 — staged Restore (2026-12-06, owner-approved for synthetic libraries and isolated test profiles only)

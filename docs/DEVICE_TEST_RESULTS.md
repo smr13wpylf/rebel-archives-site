@@ -318,6 +318,23 @@ testing, and nothing here should be read as any of those.
   the owner's working library. D-025 P2 is built and tested only against synthetic libraries and isolated test profiles; its first
   real-device run is to be done in a separate Brave profile (see [DEVICE_TESTING.md](DEVICE_TESTING.md), "Staged Restore: isolated profile").
 
+## LAUNCH-0, attempt 1 — `run-diagnostic.cmd` blocked by Smart App Control on the owner's laptop, 2026-12-06 (owner-reported; a real-device compatibility FAILURE)
+
+**What was run.** `tools/launch0/run-diagnostic.cmd` (the double-click entry for the read-only LAUNCH-0 diagnostic), on the owner's Windows laptop with Brave, from a downloaded repository ZIP.
+
+**What happened (owner's words, condensed).** *Smart App Control blocked it.* The diagnostic did not run; nothing was executed, nothing was written, no report exists.
+
+**What this establishes.**
+* The owner's laptop has **Smart App Control** active (or in evaluation). It is a Windows 11 feature (22H2 and later), and the owner had earlier reported **Windows 10**. The two statements cannot both be right. **Not yet verified**: the diagnostic's next version reads the Windows build number directly; Settings > System > About and Windows Security > App & browser control > Smart App Control show the same facts.
+* An **unsigned script started through the Windows shell is blocked** under Smart App Control. That is consistent with the public descriptions (Microsoft: unsigned or invalidly signed apps are untrusted and blocked, no per-app bypass; community analysis: scripts launched from an untrusted origin through ShellExecute are blocked). *Why exactly this file was blocked* (its being unsigned, or the Mark-of-the-Web the ZIP download leaves on extracted files, or both) is **not established**.
+* By implication, the first design's windowless entry, a `.vbs` run by `wscript.exe` (and any `.ps1` or `.cmd`), and the C# `csc.exe` alternative (a program compiled on this machine is unsigned and has no reputation) would meet the same block. **Inferred, not tested**, because the one thing that would test it (running an unsigned script) is exactly what must not be needed.
+
+**What it does not establish.** Whether `node.exe` reading a `.js` file is allowed. It is *expected* to be (node.exe is signed, and a `.js` file is data to it rather than a script for a Windows script host) and the owner already starts `serve.js` that way, but whether Smart App Control was on at the time is not known. The revised diagnostic is itself the test: if it prints, that route works.
+
+**Requirements recorded (owner).** Smart App Control stays **on**; no security exceptions and no disabled protections; use trusted installed software; re-evaluate the `wscript` launcher; minimise terminal interaction; add Smart App Control compatibility to the launcher acceptance criteria; investigate code signing and its costs; verify the Windows version. **The finished launcher must work with normal Windows security protections enabled.**
+
+**Response.** LAUNCH-0 version 2: no `.cmd`; run as `node tools/launch0/diagnose.js` (signed Node, JavaScript as data), reading the Windows build, the Smart App Control state, PowerShell's language mode, signatures of node.exe and brave.exe, and shortcuts as bytes, with every blocked sub-step reported rather than fatal. Launcher proposal revision 3 ([LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md) §2A, §3, §4.2, §11) re-evaluates the windowless start and the signing options. LAUNCH-1 stays pending.
+
 ## Investigation: 133 MB refused here, 170 MB accepted there
 
 Earlier measurement ([D-014](DECISIONS.md)): in Playwright's Chromium on Linux a

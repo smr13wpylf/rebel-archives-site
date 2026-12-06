@@ -111,6 +111,10 @@ function noEarlySaved(id, mode, a, what) {
     H.ok(overlap.violations.length === 1 && overlap.violations[0].n === ol[4].n, 'an edit typed during a write is not covered by that write: the first "Saved" is flagged, the one after the second write is not');
     const lag = analyse(seq([ev('want'), ev('tx0', { id: 1 }), ev('txdone', { id: 1, ok: true, puts: 1 }), ev('label', { text: 'Saved' })]), { minLagAfterDone: 50 });
     H.ok(lag.violations.length === 1 && /follow the app/.test(lag.violations[0].why), 'a "Saved" that ignores a delayed completion is flagged when a delay is configured');
+    const flick = analyse(seq([ev('want'), ev('label', { text: 'Saved' }), ev('label', { text: 'Saving…' }), ev('tx0', { id: 1 }), ev('txdone', { id: 1, ok: true, puts: 1 }), ev('label', { text: 'Saved' })]).map((e, i) => Object.assign(e, { t: 100 + (i === 2 ? 0.2 : i) * (i < 2 ? 50 : 1) })));
+    H.ok(flick.violations.length === 0 && flick.unpainted === 1, 'a "Saved" replaced within the same task (0.2 ms) is not counted: it is never painted');
+    const slow = analyse(seq([ev('want'), ev('label', { text: 'Saved' }), ev('label', { text: 'Saving…' }), ev('tx0', { id: 1 }), ev('txdone', { id: 1, ok: true, puts: 1 }), ev('label', { text: 'Saved' })]));
+    H.ok(slow.violations.length === 1, 'but a "Saved" that stays for a while (10 ms) before "Saving…" is flagged');
     const none = analyse(seq([ev('label', { text: 'Saved' })]));
     H.ok(none.violations.length === 0, 'opening something with nothing outstanding may say "Saved"');
   }
