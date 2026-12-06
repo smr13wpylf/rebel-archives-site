@@ -6,36 +6,42 @@ writes the next line of code.
 
 ---
 
-## D-029 · PROPOSAL (not built): "Saved" only after the IndexedDB transaction completes — 2026-12-06
+## D-029 · "Saved" only after the IndexedDB transaction completes — proposal approved for TESTS ONLY (S1–S12 written; fix NOT implemented) — 2026-12-06
 
-**Status: proposal with acceptance criteria and a regression-test plan; separately scoped; awaiting review.** Full text: [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md).
+**Status: the owner approved writing the regression suite S1–S12 first and returning the baseline before any fix. Done: [tests/browser/save-status.browser.js](../tests/browser/save-status.browser.js), baseline measured on the unfixed code (below). The fix is not written and awaits approval.** Full text: [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md).
 
 **Finding (P2, measured).** `flushSave()` sets "Saved" in a `finally` block right after *queueing* the write, and `selectChapter()` also forces "Saved"; the label is therefore shown 4–13 ms (an ordinary edit)
 to 200–390 ms (the first save after a recount) before the transaction's `complete`. A later failure flips it to "Not saved", so nothing is lost silently, but it contradicts the rule that a save is reported
 only after `oncomplete`.
 
-**Proposed decision.** The label is a function of `dirty`, a new `inflight` write counter and `storageFailed`: "Not saved" if failed; "Saving…" if dirty or any write is unresolved; otherwise "Saved". One
-function, `refreshSaveStatus()`, is the only place allowed to write "Saved". No change to the storage layer, to save timing, to what is written, or to how failures are reported. Twelve regression tests
-(successful, delayed, failed, conflicting, blocked, unsaved-content-preserving, non-editor mutations, write-count unchanged) are written first and must fail on today's code where expected.
+**Baseline (unfixed code, headless Chromium on Linux, synthetic libraries; both storages; two full runs gave identical outcomes).** The suite records one ordered log of every label change and every read-write transaction and applies one rule: "Saved" is true only if no write transaction is open and every requested save
+is covered by a write that was *created after it, completed, and put something*. **34 checks fail, all of them premature-"Saved" findings; 83 pass (8 prove the detector itself; the rest are guards).**
+It detects the defect in: a plain save (S1), the first save after a recount (S2; 42 records in the new storage), a delayed completion (S3), edits typed during a write (S4: two premature "Saved"), an aborted write and a thrown quota error (S5: label path `Saving… > Saved > Not saved`),
+a conflicting tab (S6), a stale tab after a staged switch (S7), content kept after failure (S8), add/rename/delete chapter (S9: add and delete never say "Saving…" at all), **a write held behind a staged restore (S10: the label says "Saved" while the write is held and nothing has been written)**,
+opening a chapter during a write (S12a) and after a failure (S12b). Guards that pass before and after: recovery after a failure returns to "Saved" only after completion, the alert, the failed class, the typed text kept in the editor and in "Backup all", the next write stores the earlier unsaved text, a conflicting tab writes nothing,
+opening a chapter while failed keeps "Not saved". S11 pins today's write counts (original storage: 3 writes of 1 record; new storage: 3 writes of 3 records) so the fix cannot add or lose writes.
 
-**Not decided here.** A "leaving with unsaved work" prompt, automatic retry, hung-write timeout, new wording. Each needs its own decision. **Nothing implemented.**
+**Proposed decision (unchanged).** The label is a function of `dirty`, a new `inflight` write counter and `storageFailed`: "Not saved" if failed; "Saving…" if dirty or any write is unresolved; otherwise "Saved". One
+function, `refreshSaveStatus()`, is the only place allowed to write "Saved". No change to the storage layer, to save timing, to what is written, or to how failures are reported.
+
+**Not decided here.** A "leaving with unsaved work" prompt, automatic retry, hung-write timeout, new wording. Each needs its own decision. **Fix not implemented.**
 
 ---
 
-## D-028 · PROPOSAL (not built): a Windows launcher and update manager with two separate environments — 2026-12-06
+## D-028 · A Windows launcher and update manager with two separate environments — PROPOSAL revision 2; LAUNCH-0 (read-only diagnostic) approved, written and tested in the container, awaiting the owner's run — 2026-12-06
 
-**Status: proposal with acceptance criteria; high priority (owner); awaiting review; LAUNCH-0 (a read-only spike) is the only stage proposed for approval.** Full text: [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md).
+**Status: revision 2 after the owner's origin correction and launcher preferences. LAUNCH-1 is NOT approved.** Full text: [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md). Diagnostic: [tools/launch0](../tools/launch0/README.md) (51 parser/conclusion tests pass; the Windows-only commands run for the first time on the owner's machine).
 
-**The deciding fact.** A library lives in the browser's storage for one origin (scheme + host + port) in one browser profile. Build folders and servers can change freely; the **origin and profile must not**, and a
-launcher must never fall back to another port silently (it would look like an empty library).
+**The deciding fact (corrected).** A library lives in the browser's storage for one origin (scheme + host + port) in one browser profile. The owner's working library is at **`http://192.168.1.183:8081`** (the laptop's LAN address), *not* `localhost`; `localhost:8081`, `127.0.0.1:8081` and the LAN address are three different libraries. Build folders and servers can change freely; **the exact origin and profile must not.**
 
-**Proposed decisions.**
-1. A small native Windows launcher (recommended: C# compiled on the owner's machine with the compiler Windows ships; fallback: Node if it is already installed), loopback-only, windowless, single-instance, with tray menu. A standalone desktop app is **not** proposed: it would be a new origin with a separate library (migration by backup/restore only, opt-in, later).
-2. **Two environments.** *My Writing Studio*: existing Brave profile, existing origin and port 8081, working build, no experimental flags. *Development Sandbox*: a separate Brave user-data directory, `localhost:8082`, sandbox build, optional flags (`?storage=v2`, `?staged=1`, `?diag=1`). Different ports cannot be configured equal; each server serves only its own build and `Host`; the working address never carries flags; **the launcher never reads, clears, migrates or replaces browser storage and never deletes a profile or build.**
-3. **Updates are approved, never automatic, and never networked by default.** A ZIP you choose is verified (hashes, required files, commit and `CACHE_VERSION` shown), installed to the **sandbox** only, and promoted to the working environment only by an explicit confirmation showing the rollback caveat (builds from before D-025 P1 refuse a library that a staged restore switched; tested in P2). The last N builds are retained; nothing is pruned without a listed, confirmed request.
-4. Port conflicts are reported (who/what, what is unchanged), never resolved by killing another process or changing the address.
+**Proposed decisions (revision 2).**
+1. **Node core, not a separate C# server.** Node v24.18.0 is installed; binding an exact local address needs no administrator rights in Node (it is awkward with `HttpListener`); everything but the Windows shell edges is testable in the container; no second language, no unsigned binary. Windowless start through a `wscript` shim (proved on the owner's machine by LAUNCH-0 TEST 2 before it is relied on); a small control window (Brave app mode, its own throw-away profile) as the graphical interface; no tray icon (not possible in Node without a dependency; acceptable to the owner either way).
+2. **Exact-origin rules.** The working server binds **only the configured address** (`192.168.1.183:8081`), serves only that `Host`, and **refuses to start if the address is not assigned** (DHCP change), saying what the computer has now; it **never** substitutes `localhost`, another IP, another port, or `0.0.0.0`. `localhost:8081` is therefore served by nothing. The working launch URL is the confirmed one (it already contains `?storage=v2`) and can be combined with no flag. A DHCP reservation is recommended; a changed address is carried only by backup + staged Restore, never automatically. iPad access is preserved by serving the same LAN address. The working environment opens the **existing installed Brave app** (`--profile-directory="Default"`, app id read from the existing shortcut; fallback `--app=<exact URL>` in the same profile).
+3. **Two environments, kept apart:** *My Writing Studio* (above, working build, no added flags) and *Development Sandbox* (own Brave user-data directory, `localhost:8082`, loopback, optional flags, a visible SANDBOX badge). The launcher never reads, writes, clears, migrates or replaces browser storage, never modifies a profile, never deletes a profile or build.
+4. **Updates: explicit approval, no network.** A ZIP you choose is verified and installed to the **sandbox** only; promotion to the working environment only after it has been the sandbox build and by confirmation. The five most recent builds are retained and **no build is ever deleted by the launcher** (deletion tooling is not approved; builds are plain folders you can remove by hand).
+5. Port conflicts are reported (who, what is unchanged), never resolved by killing another process or changing the address.
 
-**Not decided here.** Whether to add the small flag-driven "Sandbox" badge to the app (the only app change contemplated; would be proposed separately); code signing; an optional network "fetch update" button; a standalone desktop shell. **Nothing implemented; nothing touches the owner's working origin.**
+**Needs the owner's decision.** Run LAUNCH-0 and share the report; the optional flag-driven Sandbox badge in the app (`?env=sandbox`, would be its own small change, **not implemented**); DHCP reservation versus static address; control window in Brave app mode versus default browser. The working origin is plain `http` on a LAN address (probably not a secure context: no service worker, no `navigator.storage`); noted, **unverified**, does not change the design. **Nothing in the launcher beyond the diagnostic is implemented; nothing touches the owner's working origin.**
 
 ---
 

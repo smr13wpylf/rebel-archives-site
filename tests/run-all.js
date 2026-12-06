@@ -15,6 +15,7 @@ const suites = [
   ['node', 'batch.test.js'],
   ['node', 'backup.test.js'],
   ['node', 'device/serve.test.js'],
+  ['node', 'launch0.test.js'],
   ['browser', 'browser/smoke.browser.js'],
   ['browser', 'browser/import.browser.js'],
   ['browser', 'browser/bulk-import.browser.js'],
