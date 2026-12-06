@@ -596,6 +596,7 @@
                 if (info.sha256 !== planned.sha256 || info.bytes !== planned.bytes) throw named('FileChangedError', 'Book ' + (n + 1) + ' in “' + file.name + '” is not the same as when it was checked (the file changed while this was going on). Nothing was activated.');
                 var clean = sanitize(raw, n), changes = describeSanitization(raw, clean);
                 clean = Merge.uniqueIds([Object.assign({}, clean, { id: planned.id })], uid).books[0];
+                if (clean.id !== raw.id) changes.push('changed: book id (a repeated or missing id was replaced by a new one)');
                 var parts = Store.split({ books: [clean] }), bookRec = parts.books[0].value, chapterRecs = parts.chapters;
                 var bookUnit = { store: 'books', key: clean.id, value: bookRec, bytes: storedBytes(bookRec) };
                 var chapterUnits = chapterRecs.map(function (r) { return { store: 'chapters', key: r.key, value: r.value, bytes: storedBytes(r.value) }; });

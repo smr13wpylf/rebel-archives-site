@@ -45,7 +45,7 @@ function complete(lib) {
     pg = pg || page;
     await pg.click('#btn-staged'); await pg.click('#staged-choose');
     await pg.setInputFiles('#staged-file', fs_);
-    await pg.waitForSelector('#staged-plan-head, #staged-body .compare-warning, #staged-body .compare-note', { timeout: 120000 });
+    await pg.waitForSelector('#staged-plan-head, #staged-body .compare-warning, #staged-body .compare-note, #staged-status:not(:empty)', { timeout: 120000 });
   }
   async function recover(pg) {
     pg = pg || page;
@@ -411,6 +411,161 @@ function complete(lib) {
     const r = await C.evaluate(async () => { const s = RebelStorageV2.create(); await s.load(); return { via: s.where().via }; });
     H.ok(r.via === 'pointer', 'a tab opened after the switch follows the pointer to the new library');
     await C.close(); await B.close();
+  }
+
+
+  /* ================================================================================================================== */
+  if (want('h')) {
+    H.section('H. a staged copy that was damaged after it was written is caught from storage, and cannot be activated');
+    const lib = small(5, 'h');
+    const damage = {
+      'one character flipped in a chapter': (g, b, c) => T_put(g, 'chapters', [b, c], v => Object.assign({}, v, { content: v.content.replace('alpha', 'alphb') })),
+      'a chapter record deleted': (g, b, c) => T_put(g, 'chapters', [b, c], () => undefined),
+      'an extra chapter record nothing refers to': (g, b) => T_put(g, 'chapters', [b, 'orphan'], () => ({ id: 'orphan', title: 'x', content: '<p>x</p>' })),
+      'a chapter emptied to an empty string': (g, b, c) => T_put(g, 'chapters', [b, c], v => Object.assign({}, v, { content: '' })),
+      'a chapter whose content is not text': (g, b, c) => T_put(g, 'chapters', [b, c], v => Object.assign({}, v, { content: 5 })),
+      'a book title changed': (g, b) => T_put(g, 'books', b, v => Object.assign({}, v, { title: 'Renamed' })),
+      'two chapters swapped': (g, b, c, c2) => T_swap(g, b, c, c2),
+      'a book record deleted': (g, b) => T_put(g, 'books', b, () => undefined),
+      'a fingerprint in the manifest altered': (g) => T_put(g, 'meta', 'manifest', v => { const m = JSON.parse(JSON.stringify(v)); m.books[1].fingerprint = '0'.repeat(64); return m; }),
+      'the book order in the library record changed': (g) => T_put(g, 'meta', 'library', v => Object.assign({}, v, { books: v.books.slice().reverse() })),
+      'a book that the library record lists removed from it': (g) => T_put(g, 'meta', 'library', v => Object.assign({}, v, { books: v.books.slice(1) }))
+    };
+    const T_put = (g, store, key, fn) => page.evaluate(([g, store, key, fn]) => T.rawPut(g, store, key, eval('(' + fn + ')')), [g, store, key, fn.toString()]);
+    const T_swap = (g, b, c, c2) => page.evaluate(async ([g, b, c, c2]) => { const x = await T.rawGet(g, 'chapters', [b, c]), y = await T.rawGet(g, 'chapters', [b, c2]); await T.rawPut(g, 'chapters', [b, c], () => Object.assign({}, x, { content: y.content })); await T.rawPut(g, 'chapters', [b, c2], () => Object.assign({}, y, { content: x.content })); }, [g, b, c, c2]);
+    for (const name of Object.keys(damage)) {
+      await reset(left);
+      const base = await digestAnchor();
+      const r = await page.evaluate(l => E.stage(l, {}), lib);
+      H.ok(r.started && r.report.ok && r.report.mode === 'manifest', name + ': an undamaged copy passes first (manifest mode)');
+      await damage[name](r.genName, 'h1', 'h1c0', 'h1c1');
+      const v = await page.evaluate(() => E.job().verify().then(v => ({ ok: v.ok, p: v.problems.map(q => q.problem) })));
+      H.ok(!v.ok && v.p.length > 0, name + ': caught — "' + (v.p[0] || '').slice(0, 90) + '"');
+      const act = await page.evaluate(() => E.job().activate().then(() => 'activated', e => e.name + ':' + e.code));
+      H.ok(act !== 'activated', name + ': activation refuses (' + act + ')');
+      H.ok(await digestAnchor() === base, name + ': the library in use is untouched');
+      await page.evaluate(() => E.job().discard());
+    }
+
+    H.section('H2. the same damage through the screen: the review says it did not pass and offers no activation');
+    await reset(left);
+    const src = await files(lib, 'src-h2');
+    await openPlan(src); await recover();
+    await holdAt(page, 'verify-start'); await page.click('#staged-start'); await waitHeld(page);
+    const gname = (await gens())[0];
+    await page.evaluate(g => T.rawPut(g, 'chapters', ['h2', 'h2c1'], v => Object.assign({}, v, { content: v.content + '<p>tampered</p>' })), gname);
+    await unhold(page); await page.waitForSelector('#staged-body .compare-warning', { timeout: 60000 });
+    H.ok(/did NOT pass checking from storage/.test(await body()) && await page.locator('#staged-activate').count() === 0, 'review: "did NOT pass", and there is no activate button');
+    await page.click('#staged-discard'); await page.waitForSelector('#staged-title >> text=Discarded');
+    H.ok((await gens()).length === 0, 'and the damaged copy can be discarded');
+  }
+
+  /* ================================================================================================================== */
+  if (want('i')) {
+    H.section('I. later switches, returning, kept libraries');
+    await reset(left);
+    const orig = await page.evaluate(() => T.loadActive().then(r => r.json));
+    const ctl = () => page.evaluate(() => T.meta('rebelArchives2', 'control'));
+    const A = small(3, 'a'), Bk = small(4, 'b');
+    const ra = await page.evaluate(l => E.stage(l, { key: 'a' }), A);
+    await page.evaluate(() => E.job('a').activate());
+    let c = await ctl();
+    H.ok(c.schema === 2 && c.active === ra.genName && c.previous === 'rebelArchives2', 'first switch: pointer names the new library, previous = the original');
+    H.ok(await page.evaluate(() => RebelStaged.readOp('rebelArchives2')) === null, 'the operation record went with the switch');
+    const rb = await page.evaluate(l => E.stage(l, { key: 'b' }), Bk);
+    await page.evaluate(() => E.job('b').activate());
+    c = await ctl();
+    H.ok(c.active === rb.genName && c.previous === ra.genName, 'a later switch: previous = the library that was in use');
+    H.ok(c.retained.indexOf('rebelArchives2') >= 0 && c.retained.indexOf(ra.genName) >= 0, 'both earlier libraries are kept (retained), nothing deleted: ' + JSON.stringify(c.retained));
+    H.ok((await dbs()).length === 3 + 0 || (await dbs()).filter(n => /rebelArchives2/.test(n)).length === 3, 'three libraries exist side by side');
+    const afterB = await page.evaluate(() => T.loadActive().then(r => JSON.parse(r.json).books.map(b => b.id)));
+    H.ok(afterB.join() === 'b0,b1,b2,b3', 'the library in use is the second restore');
+
+    // edit in the new library, then go back: the edit stays where it was made
+    await page.evaluate(async () => { const s = RebelStorageV2.create(); const l = await s.load(); l.books[0].chapters[0].content += '<p>EDIT-IN-B</p>'; await s.save(l); s.close(); });
+    const ret1 = await page.evaluate(n => RebelStaged.returnTo({ anchor: 'rebelArchives2', to: n }), ra.genName);
+    H.ok(ret1.switched, 'return to the first restore: switched');
+    const nowA = await page.evaluate(() => T.loadActive().then(r => JSON.parse(r.json).books.map(b => b.id)));
+    H.ok(nowA.join() === 'a0,a1,a2', 'the library in use is the first restore again');
+    H.ok(!(await page.evaluate(() => T.loadActive().then(r => r.json))).includes('EDIT-IN-B'), 'the edit made in the other library did not follow');
+    const ret2 = await page.evaluate(() => RebelStaged.returnTo({ anchor: 'rebelArchives2', to: 'rebelArchives2' }));
+    H.ok(ret2.switched && (await page.evaluate(() => T.loadActive().then(r => r.json))) === orig, 'return to the ORIGINAL library: byte-identical to what it was before any restore');
+    const ret3 = await page.evaluate(n => RebelStaged.returnTo({ anchor: 'rebelArchives2', to: n }), rb.genName);
+    H.ok(ret3.switched && (await page.evaluate(() => T.loadActive().then(r => r.json))).includes('EDIT-IN-B'), 'and forward again: the edit is still in that library');
+    c = await ctl();
+    H.ok(c.retained.length >= 2 && (await page.evaluate(() => RebelGenerations.inspect().then(i => i.generations.length))) === 2, 'nothing was deleted by any of it');
+
+    H.section('I2. returning refuses what it should, and the way out of a missing library');
+    const err = (to) => page.evaluate(n => RebelStaged.returnTo({ anchor: 'rebelArchives2', to: n }).then(() => 'ok', e => e.code + ' | ' + e.message.slice(0, 90)), to);
+    H.ok(/^already-active/.test(await err(rb.genName)), 'return to the library already in use: refused');
+    H.ok(/^not-kept/.test(await err('rebelArchives2-gzzzzzz')), 'return to something that is not a kept library: refused');
+    await page.evaluate(([g]) => T.rawPut(g, 'chapters', ['a0', 'a0c0'], () => undefined), [ra.genName]);
+    const dmg = await err(ra.genName);
+    H.ok(/^target-damaged/.test(dmg), 'return to a kept library that is damaged: refused before anything moves — ' + dmg);
+    H.ok((await ctl()).active === rb.genName, 'the pointer did not move');
+    // the library in use disappears (browser storage lost it): the pointer can still be moved back to a kept one
+    await page.evaluate(n => new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = r; }), rb.genName);
+    const ins = await page.evaluate(() => RebelGenerations.inspect().then(i => i.state));
+    H.ok(ins === 'blocking', 'the app sees that the library it points to is gone and calls the state "' + ins + '" (it will not open it or make a new empty one)');
+    const out = await err('rebelArchives2');
+    H.ok(out === 'ok', 'the way out: return to the kept original — ' + out);
+    H.ok((await page.evaluate(() => T.loadActive().then(r => r.json))) === orig, 'and it is byte-identical to the original');
+  }
+
+  /* ================================================================================================================== */
+  if (want('j')) {
+    H.section('J. backup compatibility: what the staged restore accepts, and what it refuses and says');
+    const dir = path.join(t.dir, 'src-j'); fs.mkdirSync(dir, { recursive: true });
+    const lib = small(6, 'j');
+    const refuse = async (label, f, re) => {
+      await reset(left); const base = await digestAnchor();
+      await openPlan(Array.isArray(f) ? f : [f]);
+      const txt = ((await body()) + ' ' + (await text('#staged-status'))).replace(/\s+/g, ' ');
+      H.ok(re.test(txt) && await page.locator('#staged-start:not([disabled])').count() === 0, label + ': refused — "' + txt.replace(/^Staged restore:[^.]*\./, '').slice(0, 130) + '"');
+      H.ok(await digestAnchor() === base && (await gens()).length === 0, label + ': nothing written, nothing created');
+      await page.click('#staged-actions >> text=Close').catch(() => 0);
+    };
+    // accepted shapes, all the way through
+    const full = async (label, f, n) => {
+      await reset(left);
+      await toReview(f); H.ok(await page.locator('#staged-verified').count() === 1, label + ': staged and verified from storage');
+      await activate(); H.ok(await page.locator('#staged-done').count() === 1, label + ': activated');
+      const ids = await page.evaluate(() => T.loadActive().then(r => JSON.parse(r.json).books.map(b => b.id)));
+      H.ok(ids.length === n && ids[0] === 'j0', label + ': ' + n + ' books in the new library, in order');
+    };
+    await full('v1 backup without checksums', await files(lib, 'j-v1', { trailer: false }), 6);
+    await full('single-file backup with checksums', await files(lib, 'j-one'), 6);
+    await full('three-part set', await files(lib, 'j-set', { parts: 3 }), 6);
+
+    const bare = path.join(dir, 'bare.json'); fs.writeFileSync(bare, JSON.stringify(lib.books));
+    const single = path.join(dir, 'single.json'); fs.writeFileSync(single, JSON.stringify(lib.books[0]));
+    const empty = path.join(dir, 'empty.json'); fs.writeFileSync(empty, '');
+    const damaged = path.join(dir, 'damaged.json'); fs.writeFileSync(damaged, JSON.stringify(lib).slice(0, 400));
+    const nobooks = path.join(dir, 'nobooks.json'); fs.writeFileSync(nobooks, JSON.stringify({ version: 1, books: [] }));
+    await refuse('a bare list of books', bare, /bare list of books|Import as copies/i);
+    await refuse('a single book', single, /single book|Import as copies/i);
+    await refuse('an empty file', empty, /is empty/);
+    await refuse('a damaged file', damaged, /\S/);
+    await refuse('a backup with no books', nobooks, /no books/i);
+    const one = (await files(lib, 'j-tamper'))[0];
+    fs.writeFileSync(one, fs.readFileSync(one, 'utf8').replace('alpha 2', 'alpha X'));
+    await refuse('a backup whose content no longer matches its checksum', one, /[Cc]hecksum/);
+    const set3 = await files(lib, 'j-miss', { parts: 3 });
+    await refuse('a set with a part missing', [set3[0], set3[2]], /part|set/i);
+    const dup = { version: 1, books: [lib.books[0], Object.assign({}, lib.books[1], { id: lib.books[0].id })] };
+    const dupf = path.join(dir, 'dup.json'); fs.writeFileSync(dupf, JSON.stringify(dup));
+    await reset(left); await toReview([dupf]);
+    const rv = (await text('#staged-body'));
+    H.ok(await page.locator('#staged-verified').count() === 1 && /book id/i.test(rv), 'two books with the same id: staged and verified, and the change is reported in the review — "' + rv.slice(rv.indexOf('changed in ways') - 12, rv.indexOf('changed in ways') + 380) + '…"');
+    await activate();
+    const dids = await page.evaluate(() => T.loadActive().then(r => JSON.parse(r.json).books.map(b => b.id)));
+    H.ok(dids.length === 2 && dids[0] === 'j0' && dids[1] !== 'j0', 'both books kept, the second under a new id: ' + dids.join());
+
+    // a record over the hard limit, for real (about 100 MiB of text in one chapter)
+    const big = path.join(dir, 'big.json');
+    const fd = fs.openSync(big, 'w'); const head = JSON.stringify({ version: 1, books: [Object.assign({}, lib.books[0], { chapters: [{ id: 'bigc', title: 'Big', content: 'XXXX' }] })] }).split('XXXX');
+    fs.writeSync(fd, head[0]); const chunk = Buffer.from('<p>' + 'a'.repeat(1 << 20) + '</p>'); for (let i = 0; i < 100; i++) fs.writeSync(fd, chunk); fs.writeSync(fd, head[1]); fs.closeSync(fd);
+    await refuse('a single chapter of about 100 MiB (over the 96 MiB transaction limit)', big, /one record|too large|larger than|96/i);
   }
 
   H.ok(t.errors.filter(e => !/manifest|ERR_FAILED|ERR_INVALID_URL/.test(e)).length === 0, 'no console errors' + (t.errors.length ? ': ' + t.errors.filter(e => !/manifest|ERR_FAILED|ERR_INVALID_URL/.test(e)).slice(0, 2).join(' | ').slice(0, 300) : ''));
