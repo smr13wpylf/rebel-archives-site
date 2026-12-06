@@ -139,12 +139,13 @@
     (snap.databases || []).forEach(function (d) {
       var complete = !!(d.control && d.hasLibrary), role;
       var isActive = !!(pointer && pointer.active === d.name), isPrev = !!(pointer && pointer.previous === d.name), inOp = !!(op && op.db === d.name);
+      var isRetained = !!(pointer && Array.isArray(pointer.retained) && pointer.retained.indexOf(d.name) >= 0);   // D-027 §8
       if (d.error) { role = 'unreadable'; add('generation-unreadable', 'attention', [d.name], 'The database ' + d.name + ' could not be read (' + d.error + '). Nothing was changed.'); }
       else if (isActive) {
         role = 'active';
         if (!complete) add('active-incomplete', 'blocking', [d.name], 'The library this browser points to (' + d.name + ') is incomplete. Nothing was changed or deleted.');
         else if (d.control.retiredTo) { role = 'active-retiring'; add('activation-interrupted', 'blocking', [d.name, d.control.retiredTo], 'Switching to another library was interrupted half way. This library can be read but not changed until that is settled. Nothing has been lost.'); }
-      } else if (isPrev) { role = 'previous'; if (!complete) add('previous-incomplete', 'attention', [d.name], 'The previous library (' + d.name + ') is incomplete.'); }
+      } else if (isPrev || isRetained) { role = isPrev ? 'previous' : 'retained'; if (!complete) add('previous-incomplete', 'attention', [d.name], 'A kept earlier library (' + d.name + ') is incomplete.'); }
       else if (inOp) {
         role = complete ? 'staged-complete' : 'staging-incomplete';
         add(role, 'attention', [d.name], complete
@@ -152,7 +153,7 @@
           : 'An unfinished copy of a library was found (' + (d.books || 0) + ' books so far). It was never made active; your library is as it was.');
       } else if (complete) { role = 'unreferenced-complete'; add(role, 'attention', [d.name], 'A copy of a library (' + (d.books || 0) + ' books) is stored here and nothing refers to it. Your library is as it was.'); }
       else { role = 'unreferenced-incomplete'; add(role, 'attention', [d.name], 'An unfinished copy of a library (' + (d.books || 0) + ' books) is stored here and nothing refers to it. Your library is as it was.'); }
-      generations.push({ name: d.name, role: role, complete: complete, books: d.books || 0, chapters: d.chapters || 0, gen: d.control ? d.control.gen : null, retiredTo: d.control && d.control.retiredTo || null });
+      generations.push({ name: d.name, role: role, complete: complete, books: d.books || 0, chapters: d.chapters || 0, gen: d.control ? d.control.gen : null, retiredTo: d.control && d.control.retiredTo || null, info: d.control && d.control.generation || null });
     });
 
     // the pointer names something that is not there
@@ -163,7 +164,7 @@
     var sev = findings.reduce(function (m, f) { return f.severity === 'blocking' ? 'blocking' : (f.severity === 'attention' && m !== 'blocking' ? 'attention' : m); }, 'normal');
     if (snap.listing === 'unavailable') findings.push({ code: 'listing-unavailable', severity: 'info', names: [], message: 'This browser cannot list its databases, so leftover copies cannot be searched for; only the ones named by the storage itself were checked.', nothingChanged: true });
     return { state: sev === 'normal' ? 'normal' : sev, findings: findings, generations: generations, operation: operation,
-      anchor: { name: a.name, exists: !!a.exists, schema: ctl ? ctl.schema : null, gen: ctl ? ctl.gen : null, active: pointer ? pointer.active : null, previous: pointer ? pointer.previous || null : null } };
+      anchor: { name: a.name, exists: !!a.exists, books: a.books || 0, chapters: a.chapters || 0, schema: ctl ? ctl.schema : null, gen: ctl ? ctl.gen : null, active: pointer ? pointer.active : null, previous: pointer ? pointer.previous || null : null, retained: pointer && Array.isArray(pointer.retained) ? pointer.retained.slice() : [] } };
   }
 
   /* ---------------- reading (IndexedDB; read-only) ---------------- */
@@ -217,7 +218,7 @@
         if (names) names.forEach(function (n) { if (n !== anchor && V2.isGenerationName(anchor, n)) want[n] = true; });
         // Without a listing, only what the storage itself names can be looked at.
         var c = snap.anchor.control, op = snap.anchor.op;
-        [c && c.active, c && c.previous, op && op.db].forEach(function (n) { if (typeof n === 'string' && n && n !== anchor && (names ? names.indexOf(n) >= 0 : true)) want[n] = true; });
+        [c && c.active, c && c.previous, op && op.db].concat(c && Array.isArray(c.retained) ? c.retained : []).forEach(function (n) { if (typeof n === 'string' && n && n !== anchor && (names ? names.indexOf(n) >= 0 : true)) want[n] = true; });
         return Object.keys(want).sort().reduce(function (p, n) {
           return p.then(function () {
             return readInfo(n, false).then(function (i) { snap.databases.push(i); }, function (e) {
@@ -349,6 +350,9 @@
       lock._timer = setInterval(function () { lock.beat().catch(function (e) { lock.stopBeat(); lock.lost = true; if (lock.onLost) lock.onLost(e); }); }, ms || 30000);
     };
     lock.stopBeat = function () { if (lock._timer) { clearInterval(lock._timer); lock._timer = 0; } };
+    /* Let go without finishing: stop the heartbeat and release the Web Lock, but keep the record. It then reads as an unfinished
+       operation (abandoned), which is how a staged copy that is being kept for later is found again (D-027 §1). */
+    lock.leave = function () { lock.stopBeat(); if (releaseWeb) { releaseWeb(); releaseWeb = null; } return Promise.resolve(true); };
     lock.release = function () {
       lock.stopBeat();
       return withAnchor(anchor, function (meta, done) {

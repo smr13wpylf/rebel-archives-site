@@ -11,6 +11,7 @@ const suites = [
   ['node', 'merge.test.js'],
   ['node', 'store.test.js'],
   ['node', 'generations.test.js'],
+  ['node', 'staged.test.js'],
   ['node', 'batch.test.js'],
   ['node', 'backup.test.js'],
   ['node', 'device/serve.test.js'],

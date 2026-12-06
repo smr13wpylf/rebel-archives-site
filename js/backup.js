@@ -450,7 +450,8 @@
           }
           return source.read(sp.start, sp.end).then(function (bytes) {
             var entry = integrity && integrity.items && integrity.items[i];
-            var hashed = doVerify && entry ? sha256Hex(bytes) : Promise.resolve(null);
+            // o.hashAll (D-027): hash every book even when the file has no checksums, so a later pass can tell whether the file changed.
+            var hashed = (doVerify && entry) || o.hashAll ? sha256Hex(bytes) : Promise.resolve(null);
             return hashed.then(function (hex) {
               if (entry && doVerify) {
                 if (hex === entry.sha256 && bytes.length === entry.bytes) verified++;
@@ -460,9 +461,10 @@
               try { book = JSON.parse(decode(bytes)); }
               catch (e) { throw BackupError(label + ' is damaged and could not be read (' + e.message + ').', 'damaged', { offset: sp.start, index: i }); }
               if (book && Array.isArray(book.chapters)) chapters += book.chapters.length;
-              if (o.onBook) o.onBook(book, i); else data.books.push(book);
+              // onBook may return a promise (D-027: staging writes each book before the next is read); `info` says what the bytes were.
+              var handled = o.onBook ? o.onBook(book, i, { sha256: hex, bytes: bytes.length, expected: entry || null }) : (data.books.push(book), null);
               if (o.onProgress) o.onProgress({ phase: 'reading', done: i + 1, total: spans.length });
-              return yieldNow();
+              return Promise.resolve(handled).then(function () { return yieldNow(); });
             });
           });
         });

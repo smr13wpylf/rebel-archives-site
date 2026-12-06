@@ -5389,6 +5389,351 @@
     }).catch(function () { /* offline install is best-effort */ });
   }
 
+  /* ---------------- Staged restore (D-025 P2, D-027) ----------------
+     Only with ?staged=1 on this page load (never remembered), and only in the new storage. The dialog walks one operation:
+     choose the backup, see the plan (read-only), approve creating a staged copy, watch it staged and verified from storage,
+     then decide: activate, keep it for later, or discard it. Nothing replaces or deletes the library in use until the typed
+     confirmation at the end, and nothing is ever deleted afterwards. The engine is js/staged.js. */
+
+  var STAGED = /[?&]staged=1(&|$)/.test(location.search) && !!window.RebelStaged;
+  var stagedModal = $('#staged-modal'), stagedBody = $('#staged-body'), stagedStatus = $('#staged-status'), stagedActions = $('#staged-actions');
+  var staged = { view: '', plan: null, files: null, job: null, recovery: { state: 'none' }, typed: '', busy: false, hold: null, preflight: null, report: null, names: '' };
+
+  function stagedSay(text, bad) { stagedStatus.textContent = text || ''; stagedStatus.className = 'import-status' + (bad ? ' import-status-bad' : ''); }
+  function stagedButtons(list) {
+    stagedActions.innerHTML = '';
+    stagedActions.appendChild(el('span', 'modal-spacer'));
+    list.forEach(function (b) {
+      var btn = el('button', 'btn' + (b.cls ? ' ' + b.cls : ''), b.label);
+      btn.type = 'button'; if (b.id) btn.id = b.id; btn.disabled = !!b.disabled;
+      btn.addEventListener('click', b.run);
+      stagedActions.appendChild(btn);
+    });
+  }
+  function stagedShow(title, view) {
+    $('#staged-title').textContent = title; staged.view = view; stagedBody.innerHTML = ''; stagedSay('');
+    stagedModal.hidden = false; stagedBody.scrollTop = 0;
+  }
+  function stagedClose() { if (staged.busy) return; stagedModal.hidden = true; stagedBody.innerHTML = ''; }
+  function stagedProgress(text) {
+    var bar = el('div', 'goal-bar'), fill = el('div', 'goal-fill'); bar.setAttribute('role', 'progressbar'); bar.appendChild(fill); bar.id = 'staged-bar'; fill.id = 'staged-fill';
+    var st = el('p', 'auto-state', text); st.id = 'staged-state'; st.setAttribute('role', 'status');
+    stagedBody.appendChild(bar); stagedBody.appendChild(st);
+    return function (frac, t) { fill.style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%'; if (t) st.textContent = t; };
+  }
+  function stagedError(err) { return err && err.message ? err.message : (err && err.name) || 'an error'; }
+
+  /* This tab may not write while an operation runs: its saves wait behind the operation (D-027 §6). */
+  function stagedHold() {
+    var rel, gate = new Promise(function (r) { rel = r; }), before = writeChain;
+    writeChain = before.then(function () { return gate; });
+    return { ready: before.catch(function () { /* a failed earlier save is reported by itself */ }), release: rel };
+  }
+
+  /* ---- the menu ---- */
+  function stagedMenu() {
+    stagedShow('Staged restore (experimental)', 'menu');
+    if (backend.name !== 'v2' && backend.name !== 'blocked') {
+      stagedBody.appendChild(el('p', 'compare-warning', 'Staged restore works only on the new storage (this page was opened without ?storage=v2, or this browser’s library lives in the original storage). Nothing was changed.'));
+      stagedButtons([{ label: 'Close', run: stagedClose }]);
+      return;
+    }
+    stagedBody.appendChild(el('p', 'compare-note', 'A staged restore builds the backup as a separate, verified copy first. The library you are using stays exactly as it is, and stays active, until you approve the switch at the end. Nothing is deleted.'));
+    stagedBody.appendChild(el('p', 'compare-sub', 'This is the new storage only, and only in a test profile for now. Your recovery file stays the safety net: it is a download, independent of this browser’s storage.'));
+    var finder = el('div', 'import-section');
+    stagedBody.appendChild(finder);
+    RebelStaged.libraries().then(function (r) {
+      var ops = RebelStaged.recoveryActions(r.inspect);
+      if (ops.length) { var w = el('p', 'compare-warning', ops.map(function (o) { return o.message; }).join(' ')); w.id = 'staged-found'; finder.appendChild(w); }
+    }, function () { /* a failed look says nothing */ });
+    var list = [{ label: 'Close', run: stagedClose }, { label: 'Libraries on this device…', id: 'staged-libraries', run: stagedLibraries }];
+    list.push({ label: 'Review an unfinished operation…', id: 'staged-recover', run: stagedRecovery });
+    list.push({ label: 'Choose a backup to restore…', id: 'staged-choose', cls: 'btn-primary', run: function () { stagedChoose(); } });
+    stagedButtons(list);
+  }
+
+  /* ---- choose and plan ---- */
+  function stagedChoose() {
+    stagedShow('Staged restore: choose the backup', 'choose');
+    stagedBody.appendChild(el('p', null, 'Choose a backup file made by “Backup all”, or every file of a backup set together. It is read one book at a time and checked against its own checksums. Nothing is written yet.'));
+    var input = document.createElement('input'); input.type = 'file'; input.multiple = true; input.accept = '.json,application/json'; input.id = 'staged-file';
+    input.addEventListener('change', function () { var f = Array.prototype.slice.call(input.files || []).sort(naturalByName); input.value = ''; if (f.length) stagedPlan(f); });
+    stagedBody.appendChild(input);
+    stagedButtons([{ label: 'Back', run: stagedMenu }]);
+  }
+
+  function stagedPlan(files) {
+    var empty = files.filter(function (f) { return f.size === 0; })[0];
+    if (empty) { stagedSay('“' + empty.name + '” is empty — there was nothing to restore.', true); return; }
+    staged.busy = true; staged.files = files; staged.plan = null; staged.recovery = { state: 'none' }; staged.typed = '';
+    stagedShow('Reading the backup', 'planning');
+    var set = stagedProgress('Reading…'), cancelled = false;
+    stagedButtons([{ label: 'Cancel', id: 'staged-cancel', run: function () { cancelled = true; stagedSay('Stopping…'); } }]);
+    RebelStaged.plan(files, { uid: uid, cancelled: function () { return cancelled; }, onProgress: function (p) {
+      var f = (p.fileIndex + (p.phase === 'scanning' ? 0.3 * p.done / p.total : 0.3 + 0.7 * p.done / p.total)) / p.files;
+      set(f, (p.files > 1 ? 'File ' + (p.fileIndex + 1) + ' of ' + p.files + ': ' : '') + p.name + (p.phase === 'scanning' ? ' · scanning…' : ' · checking book ' + p.done + ' of ' + p.total + '…'));
+    } }).then(function (plan) {
+      staged.busy = false; staged.plan = plan; staged.names = files.length > 1 ? files.length + ' files' : files[0].name;
+      stagedViewPlan();
+    }, function (err) {
+      staged.busy = false;
+      if (err && err.code === 'cancelled') { stagedChoose(); return; }
+      stagedShow('The backup could not be read', 'plan-failed');
+      stagedBody.appendChild(el('p', 'compare-warning', backupReadFailure(err, (err && err.fileName) || 'The backup')));
+      stagedBody.appendChild(el('p', 'compare-sub', 'Nothing was created and nothing was changed.'));
+      stagedButtons([{ label: 'Choose another…', run: stagedChoose }, { label: 'Close', run: stagedClose }]);
+    });
+  }
+
+  function stagedCanStart() {
+    var p = staged.plan;
+    if (!p || !p.ok || staged.busy) return false;
+    if (needsRecovery() && !(staged.recovery.state === 'confirmed')) return false;
+    return true;
+  }
+
+  function stagedViewPlan() {
+    var p = staged.plan;
+    stagedShow('Staged restore: what the backup holds', 'plan');
+    var s = el('div', 'import-section'); stagedBody.appendChild(s);
+    if (!p.ok) {
+      s.appendChild(el('p', 'compare-warning', 'This backup cannot be staged. It was checked before anything was created, and nothing was changed:'));
+      var ul = el('ul', 'import-titles'); p.blocking.forEach(function (b) { ul.appendChild(el('li', null, b.message)); }); s.appendChild(ul);
+      stagedButtons([{ label: 'Choose another…', run: stagedChoose }, { label: 'Close', run: stagedClose }]);
+      return;
+    }
+    var t = p.totals;
+    var head = el('p', null, plural(t.books, 'book') + ', ' + plural(t.chapters, 'chapter') + ', about ' + sizeLabel(t.stored) + ' once stored (' + p.fileNames.length + ' file' + (p.fileNames.length === 1 ? '' : 's') + ', ' + sizeLabel(t.fileBytes) + ').');
+    head.id = 'staged-plan-head'; s.appendChild(head);
+    s.appendChild(el('p', 'compare-sub', p.hasIntegrity ? 'Checked: every one of the ' + p.verified + ' books matches its checksum.' : 'This backup has no checksums (it was made by an earlier version). Its structure is sound and every book has been fingerprinted for this restore.'));
+    p.warnings.forEach(function (w) { s.appendChild(el('p', 'compare-sub', w)); });
+    var tl = el('ul', 'import-titles'); p.books.slice(0, 8).forEach(function (b) { tl.appendChild(el('li', null, b.title || '(untitled)')); }); s.appendChild(tl);
+    if (p.books.length > 8) s.appendChild(el('div', 'compare-sub', '…and ' + (p.books.length - 8) + ' more'));
+
+    var room = el('div', 'import-section'); room.id = 'staged-room'; stagedBody.appendChild(room);
+    RebelGenerations.preflight(p.need).then(function (pf) {
+      staged.preflight = pf;
+      room.appendChild(el('p', pf.ok ? 'compare-sub' : 'compare-warning', pf.message));
+      if (!pf.ok) room.appendChild(el('p', 'compare-sub', 'Free some space on this device (this app deletes nothing for you), or restore on a device with more room. A staged copy needs room for the whole new library beside the current one.'));
+    });
+
+    var what = el('div', 'import-section'); stagedBody.appendChild(what);
+    what.appendChild(el('h3', 'compare-group-title', 'What will happen'));
+    [
+      'A new, separate copy of these books is built beside your library, in bounded steps, and then read back from storage and checked.',
+      'Your current library (' + plural(db.books.length, 'book') + ') is not touched and stays the one in use.',
+      'Nothing is deleted. After you approve the switch, your current library is kept, and you can return to it.',
+      'Device settings such as the theme stay as they are on this device.'
+    ].forEach(function (l) { what.appendChild(el('p', 'compare-sub', l)); });
+
+    var rec = el('div', 'import-section'); stagedBody.appendChild(rec);
+    renderRecoveryInto(rec, staged.recovery, { download: function () { takeRecovery(staged.recovery, stagedSay, function () { if (staged.view === 'plan') stagedViewPlan(); }); }, changed: function () { var b = $('#staged-start'); if (b) b.disabled = !stagedCanStart(); } });
+    stagedButtons([{ label: 'Choose another…', run: stagedChoose }, { label: 'Close', run: stagedClose },
+      { label: 'Create the staged copy', id: 'staged-start', cls: 'btn-primary', disabled: !stagedCanStart(), run: stagedStart }]);
+  }
+
+  /* ---- Approval 1: stage and verify ---- */
+  function stagedStart() {
+    if (!stagedCanStart()) return;
+    if (needsRecovery() && libraryStamp() !== staged.recovery.stamp) { staged.recovery = { state: 'none' }; stagedSay('Your library changed after the recovery file was made, so that file no longer matches. Download a fresh one.', true); stagedViewPlan(); return; }
+    staged.busy = true;
+    try { flushSave(); } catch (e) { /* nothing open */ }
+    staged.hold = stagedHold();
+    stagedShow('Staged restore: building the copy', 'staging');
+    var set = stagedProgress('Preparing…');
+    stagedButtons([{ label: 'Cancel and discard the copy', id: 'staged-cancel', cls: 'btn-danger-solid', run: function () { if (staged.job) staged.job.cancelRequested = true; stagedSay('Stopping…'); } }]);
+    var job = null;
+    staged.hold.ready.then(function () { return RebelStaged.begin({ plan: staged.plan, label: staged.names }); }).then(function (r) {
+      if (!r.started) { stagedEnd(); stagedShow('There does not seem to be room', 'noroom'); stagedBody.appendChild(el('p', 'compare-warning', r.preflight.message)); stagedBody.appendChild(el('p', 'compare-sub', 'Nothing was started and nothing was changed.')); stagedButtons([{ label: 'Close', run: stagedClose }]); return null; }
+      job = staged.job = r.job;
+      staged.persistence = r.persistence;
+      set(0, 'Building the copy…');
+      return job.stage(staged.files, { sanitize: function (raw, i) { return sanitizeBook(raw, i, true); }, uid: uid, label: staged.names, onProgress: function (p) { set(p.books / p.totalBooks, 'Copying book ' + p.books + ' of ' + p.totalBooks + ' · ' + p.transactions + ' writes so far'); } }).then(function () {
+        set(0, 'Reading the copy back from storage to check it…');
+        stagedButtons([{ label: 'Cancel and discard the copy', cls: 'btn-danger-solid', run: function () { job.cancelRequested = true; stagedSay('Stopping…'); } }]);
+        return job.verify({ onProgress: function (p) { set(p.done / p.total, 'Checking book ' + p.done + ' of ' + p.total + ' as stored…'); } });
+      }).then(function (rep) { staged.report = rep; stagedEnd(); return stagedReview(); });
+    }).catch(function (err) {
+      if (!job) { stagedEnd(); stagedShow('The staged copy could not be started', 'start-failed'); stagedBody.appendChild(el('p', 'compare-warning', stagedError(err))); stagedBody.appendChild(el('p', 'compare-sub', 'Nothing was changed.')); stagedButtons([{ label: 'Close', run: stagedClose }]); return; }
+      if ((err && (err.code === 'cancelled' || err.name === 'CancelledError')) || job.cancelRequested) {
+        return job.discard().then(function () { stagedEnd(); stagedShow('Cancelled', 'cancelled'); stagedBody.appendChild(el('p', null, 'The staged copy was removed. Your library was never touched.')); stagedButtons([{ label: 'Close', run: stagedClose }]); },
+          function (e) { stagedEnd(); stagedFailed(job, 'The copy was stopped, but could not be removed: ' + stagedError(e)); });
+      }
+      stagedEnd(); stagedFailed(job, stagedError(err));
+    });
+  }
+  function stagedEnd() { staged.busy = false; if (staged.hold) { staged.hold.release(); staged.hold = null; } }
+
+  function stagedFailed(job, message) {
+    stagedShow('The staged copy did not complete', 'failed');
+    stagedBody.appendChild(el('p', 'compare-warning', message));
+    stagedBody.appendChild(el('p', 'compare-sub', 'Your library is exactly as it was. An unfinished copy may be left behind; it is never used, and you can discard it now (only the copy this operation made is removed).'));
+    stagedButtons([{ label: 'Keep it for now', run: function () { job.keep().then(stagedClose, stagedClose); } },
+      { label: 'Discard the unfinished copy', id: 'staged-discard', cls: 'btn-danger-solid', run: function () { stagedDiscard(job); } }]);
+  }
+
+  function stagedDiscard(job) {
+    staged.busy = true; stagedSay('Removing the copy this operation made…');
+    job.discard().then(function () { staged.busy = false; staged.job = null; stagedShow('Discarded', 'discarded'); stagedBody.appendChild(el('p', null, 'The staged copy was removed. Your library was never touched.')); stagedButtons([{ label: 'Close', run: stagedClose }]); },
+      function (e) { staged.busy = false; stagedSay('It was left in place: ' + stagedError(e), true); });
+  }
+
+  /* ---- Approval 2 ---- */
+  function stagedReview() {
+    var job = staged.job, rep = staged.report;
+    stagedShow('Staged restore: review before switching', 'review');
+    if (!rep.ok || rep.mode !== 'manifest') {
+      stagedBody.appendChild(el('p', 'compare-warning', 'The staged copy did NOT pass checking from storage, so it cannot be activated:'));
+      var ul = el('ul', 'import-titles'); rep.problems.slice(0, 8).forEach(function (q) { ul.appendChild(el('li', null, (q.title ? '“' + q.title + '”: ' : '') + q.problem)); }); stagedBody.appendChild(ul);
+      if (rep.problems.length > 8) stagedBody.appendChild(el('div', 'compare-sub', '…and ' + (rep.problems.length - 8) + ' more'));
+      stagedBody.appendChild(el('p', 'compare-sub', 'Your library is exactly as it was. Discard this copy and try again; the backup file itself was not changed.'));
+      stagedButtons([{ label: 'Keep it for now', run: function () { job.keep().then(stagedClose, stagedClose); } }, { label: 'Discard the staged copy', id: 'staged-discard', cls: 'btn-danger-solid', run: function () { stagedDiscard(job); } }]);
+      return Promise.resolve();
+    }
+    return RebelStaged.readManifest(job.genName).then(function (man) {
+      var here = {}; db.books.forEach(function (b) { here[b.id] = b; });
+      var there = {}; man.books.forEach(function (m) { there[m.id] = m; });
+      var both = man.books.filter(function (m) { return here[m.id]; }).length, onlyNew = man.books.length - both, onlyHere = db.books.filter(function (b) { return !there[b.id]; });
+      var sum = RebelStaged.sanitizationSummary(man.books);
+      var box = el('div', 'import-section'); stagedBody.appendChild(box);
+      var ok = el('p', null, 'Checked from storage, not from memory: ' + plural(rep.books, 'book') + ' and ' + plural(rep.chapters, 'chapter') + ' were read back from the staged copy and every one matches what was meant to be stored.'); ok.id = 'staged-verified'; box.appendChild(ok);
+      box.appendChild(el('p', 'compare-sub', staged.plan && staged.plan.hasIntegrity ? 'Source: every book read from the file matched the checksum the backup was made with.' : 'Source: this backup has no checksums; every book was read twice and was identical.'));
+      box.appendChild(el('p', 'compare-sub', sum.booksChanged ? plural(sum.booksChanged, 'book') + ' changed in ways restoring has always allowed (' + Object.keys(sum.fields).map(function (k) { return k + ' — ' + sum.fields[k]; }).slice(0, 6).join('; ') + '); the other ' + sum.booksUnchanged + ' are stored exactly as in the file.' : 'Every book is stored exactly as it is in the file.'));
+      var diff = el('div', 'import-section'); stagedBody.appendChild(diff); diff.id = 'staged-diff';
+      diff.appendChild(el('h3', 'compare-group-title', 'How it differs from the library in use'));
+      diff.appendChild(el('p', null, 'In use now: ' + plural(db.books.length, 'book') + '. Staged copy: ' + plural(man.books.length, 'book') + '. In both: ' + both + '. Only in the staged copy: ' + onlyNew + '. Only here: ' + onlyHere.length + '.'));
+      if (onlyHere.length) { var l = el('ul', 'import-titles'); onlyHere.slice(0, 6).forEach(function (b) { l.appendChild(el('li', null, b.title)); }); diff.appendChild(l); diff.appendChild(el('p', 'compare-sub', 'Books only here are not in the staged copy. They stay in your current library, which is kept; you can return to it.')); }
+      var warn = el('div', 'import-section'); stagedBody.appendChild(warn);
+      warn.appendChild(el('p', 'compare-warning', 'Switching makes the staged copy the library this browser opens. Your current library is kept (nothing is deleted) and can be returned to from “Libraries on this device”, but anything you write afterwards stays in the library you wrote it in.'));
+      var label = el('label', 'import-confirm'); label.appendChild(document.createTextNode('To confirm, type ACTIVATE: '));
+      var input = document.createElement('input'); input.type = 'text'; input.className = 'import-typed'; input.id = 'staged-typed'; input.value = staged.typed; input.setAttribute('autocomplete', 'off'); input.setAttribute('autocapitalize', 'off');
+      input.addEventListener('input', function () { staged.typed = input.value; var b = $('#staged-activate'); if (b) b.disabled = staged.typed.trim().toUpperCase() !== 'ACTIVATE'; });
+      label.appendChild(input); box.appendChild(label);
+      stagedButtons([{ label: 'Keep it staged and decide later', id: 'staged-later', run: function () { job.keep().then(stagedClose, stagedClose); } },
+        { label: 'Discard the staged copy', id: 'staged-discard', run: function () { stagedDiscard(job); } },
+        { label: 'Activate the staged copy', id: 'staged-activate', cls: 'btn-danger-solid', disabled: staged.typed.trim().toUpperCase() !== 'ACTIVATE', run: stagedActivate }]);
+    });
+  }
+
+  function stagedActivate() {
+    var job = staged.job;
+    if (!job || staged.typed.trim().toUpperCase() !== 'ACTIVATE') return;
+    staged.busy = true; staged.hold = staged.hold || stagedHold();
+    try { flushSave(); } catch (e) { /* nothing open */ }
+    stagedSay('Switching…');
+    staged.hold.ready.then(function () { return job.activate(); }).then(function (r) {
+      staged.busy = false;                                    // the write hold stays: this page must not save into the old library
+      stagedShow('Switched', 'activated');
+      var p = el('p', null, 'The staged copy is now the library in use. Your previous library is kept. Reload to open it.'); p.id = 'staged-done'; stagedBody.appendChild(p);
+      stagedButtons([{ label: 'Reload now', id: 'staged-reload', cls: 'btn-primary', run: function () { location.reload(); } }]);
+    }, function (err) {
+      staged.busy = false; if (staged.hold) { staged.hold.release(); staged.hold = null; }
+      stagedShow('Nothing was switched', 'refused');
+      var p = el('p', 'compare-warning', stagedError(err)); p.id = 'staged-refused'; stagedBody.appendChild(p);
+      stagedBody.appendChild(el('p', 'compare-sub', 'Your library is as it was and nothing was overwritten. You can discard the staged copy and start again from the backup file.'));
+      stagedButtons([{ label: 'Keep it staged', run: function () { job.keep().then(stagedClose, stagedClose); } }, { label: 'Discard the staged copy', id: 'staged-discard', cls: 'btn-danger-solid', run: function () { stagedDiscard(job); } }]);
+    });
+  }
+
+  /* ---- libraries kept on this device, and returning to one ---- */
+  function stagedLibraries() {
+    stagedShow('Libraries on this device', 'libraries');
+    stagedBody.appendChild(el('p', 'compare-sub', 'Nothing here deletes a library. “Return” switches back; what you wrote since stays in the library you wrote it in.'));
+    var box = el('div', 'import-section'); box.id = 'staged-library-list'; stagedBody.appendChild(box);
+    stagedButtons([{ label: 'Back', run: stagedMenu }]);
+    RebelStaged.libraries().then(function (r) {
+      r.libraries.forEach(function (l) {
+        var row = el('div', 'import-recovery-row');
+        var inUse = l.name === r.active;
+        var src = l.info && l.info.source && l.info.source.label ? ' · from ' + l.info.source.label : '';
+        var when = l.info && l.info.created ? ' · made ' + new Date(l.info.created).toLocaleString() : '';
+        row.appendChild(el('span', null, (inUse ? 'In use' : (l.role === 'staged-complete' || l.role === 'staging-incomplete' ? 'Staged, not in use' : 'Kept')) + ': ' + plural(l.books, 'book') + ', ' + plural(l.chapters, 'chapter') + src + when + (l.complete ? '' : ' (incomplete)') + ' [' + l.name + ']'));
+        if (!inUse && r.retained.indexOf(l.name) >= 0 && l.complete) {
+          var b = el('button', 'btn btn-small', 'Return to this library…'); b.type = 'button'; b.className += ' staged-return'; b.dataset.name = l.name;
+          b.addEventListener('click', function () { stagedReturn(l); }); row.appendChild(b);
+        }
+        box.appendChild(row);
+      });
+      if (!r.libraries.length) box.appendChild(el('p', null, 'No other libraries are kept on this device.'));
+    }, function (e) { stagedSay('Could not look: ' + stagedError(e), true); });
+  }
+
+  function stagedReturn(lib) {
+    stagedShow('Return to a kept library', 'return');
+    staged.recovery = { state: 'none' }; staged.typed = '';
+    var s = el('div', 'import-section'); stagedBody.appendChild(s);
+    s.appendChild(el('p', null, 'This switches the library this browser opens back to ' + plural(lib.books, 'book') + ' (' + lib.name + ').'));
+    s.appendChild(el('p', 'compare-warning', 'The library in use now (' + plural(db.books.length, 'book') + ') is kept, not deleted. Anything you have written in it since the switch will not be in the library you return to; it stays in the one you wrote it in.'));
+    var rec = el('div', 'import-section'); stagedBody.appendChild(rec);
+    renderRecoveryInto(rec, staged.recovery, { download: function () { takeRecovery(staged.recovery, stagedSay, function () { stagedReturn(lib); }); }, changed: function () { var b = $('#staged-return-go'); if (b) b.disabled = !canReturn(); } });
+    var label = el('label', 'import-confirm'); label.appendChild(document.createTextNode('To confirm, type RETURN: '));
+    var input = document.createElement('input'); input.type = 'text'; input.className = 'import-typed'; input.id = 'staged-typed'; input.setAttribute('autocomplete', 'off');
+    input.addEventListener('input', function () { staged.typed = input.value; var b = $('#staged-return-go'); if (b) b.disabled = !canReturn(); });
+    label.appendChild(input); s.appendChild(label);
+    function canReturn() { return staged.typed.trim().toUpperCase() === 'RETURN' && (!needsRecovery() || staged.recovery.state === 'confirmed') && !staged.busy; }
+    stagedButtons([{ label: 'Back', run: stagedLibraries }, { label: 'Return to this library', id: 'staged-return-go', cls: 'btn-danger-solid', disabled: true, run: function () {
+      if (!canReturn()) return;
+      staged.busy = true; staged.hold = stagedHold(); try { flushSave(); } catch (e) { /* none */ }
+      stagedSay('Checking the library to return to, then switching…');
+      staged.hold.ready.then(function () { return RebelStaged.returnTo({ to: lib.name }); }).then(function () {
+        staged.busy = false; stagedShow('Switched', 'returned'); var p = el('p', null, 'The earlier library is now the one in use. Reload to open it.'); p.id = 'staged-done'; stagedBody.appendChild(p);
+        stagedButtons([{ label: 'Reload now', id: 'staged-reload', cls: 'btn-primary', run: function () { location.reload(); } }]);
+      }, function (e) { staged.busy = false; if (staged.hold) { staged.hold.release(); staged.hold = null; } stagedSay('Nothing was switched: ' + stagedError(e), true); });
+    } }]);
+  }
+
+  /* ---- finding an unfinished operation ---- */
+  function stagedRecovery() {
+    stagedShow('Unfinished operations', 'recovery');
+    var box = el('div', 'import-section'); box.id = 'staged-recovery-list'; stagedBody.appendChild(box);
+    stagedButtons([{ label: 'Back', run: stagedMenu }]);
+    RebelStaged.libraries().then(function (r) {
+      var ins = r.inspect, found = RebelStaged.recoveryActions(ins), op = ins.operation;
+      if (!found.length) { box.appendChild(el('p', null, 'Nothing unfinished was found.')); return; }
+      found.forEach(function (f) {
+        box.appendChild(el('p', 'compare-warning', f.message));
+        var row = el('div', 'import-recovery-row'); box.appendChild(row);
+        function act(label, id, cls, run) { var b = el('button', 'btn btn-small' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.id = id; b.addEventListener('click', function () { b.disabled = true; run().then(null, function (e) { b.disabled = false; stagedSay(stagedError(e), true); }); }); row.appendChild(b); }
+        if (f.actions.indexOf('review') >= 0) act('Verify and review the staged copy', 'staged-review', 'btn-primary', function () {
+          staged.busy = true; staged.hold = stagedHold();
+          return staged.hold.ready.then(function () { return RebelStaged.resume({ opId: op.id }); }).then(function (job) {
+            staged.job = job; stagedShow('Checking the staged copy', 'verifying'); var set = stagedProgress('Reading the copy back from storage…');
+            stagedButtons([{ label: 'Stop', run: function () { job.cancelRequested = true; } }]);
+            return job.verify({ onProgress: function (p) { set(p.done / p.total, 'Checking book ' + p.done + ' of ' + p.total + ' as stored…'); } }).then(function (rep) {
+              staged.report = rep; staged.plan = null; stagedEnd(); return stagedReview();
+            });
+          }).catch(function (e) { stagedEnd(); throw e; });
+        });
+        if (f.actions.indexOf('discard') >= 0) act('Discard it', 'staged-discard-found', 'btn-danger-solid', function () {
+          return RebelStaged.resume({ opId: op.id }).then(function (job) { staged.job = job; stagedDiscard(job); });
+        });
+        if (f.actions.indexOf('keep') >= 0) act('Keep it', 'staged-keep-found', '', function () { stagedClose(); return Promise.resolve(); });
+        if (f.actions.indexOf('clear') >= 0) act('Clear the record', 'staged-clear-found', '', function () { return RebelStaged.clearOperation(null, op.id).then(stagedRecovery); });
+        if (f.actions.indexOf('finish') >= 0) act('Finish switching', 'staged-finish', 'btn-primary', function () { return RebelStaged.finishInterrupted(null, { takeOver: op && op.id }).then(function () { stagedShow('Switched', 'finished'); var p = el('p', null, 'The switch was finished. Reload to open the library.'); p.id = 'staged-done'; stagedBody.appendChild(p); stagedButtons([{ label: 'Reload now', cls: 'btn-primary', run: function () { location.reload(); } }]); }); });
+        if (f.actions.indexOf('keep-previous') >= 0) act('Keep the previous library', 'staged-keep-previous', '', function () { return RebelStaged.keepAfterInterruption(null).then(function () { stagedShow('Kept', 'kept'); var p = el('p', null, 'The previous library stays in use. Reload to continue.'); p.id = 'staged-done'; stagedBody.appendChild(p); stagedButtons([{ label: 'Reload now', cls: 'btn-primary', run: function () { location.reload(); } }]); }); });
+      });
+    }, function (e) { stagedSay('Could not look: ' + stagedError(e), true); });
+  }
+
+  if (STAGED) {
+    $('#btn-staged').hidden = false;
+    $('#btn-staged').addEventListener('click', stagedMenu);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !stagedModal.hidden) stagedClose(); });
+  }
+
+  /* Another tab switched the library: this one must not save into the old one (the storage would refuse it anyway). */
+  (function () {
+    if (typeof BroadcastChannel !== 'function') return;
+    try {
+      var ch = new BroadcastChannel('rebel-archives-generations:rebelArchives2');
+      ch.onmessage = function (e) {
+        if (!e.data || e.data.type !== 'switched' || (staged && staged.busy) || (staged && staged.view === 'activated')) return;
+        backend = blockedBackend('The library was switched in another tab, so this tab stopped saving.');
+        setStorageNotice({ sticky: true, text: 'The library was switched in another tab. Reload this tab to see it; nothing here will be saved into the old one.', buttons: [{ label: 'Reload', run: function () { location.reload(); } }] });
+      };
+    } catch (e) { /* best effort */ }
+  }());
+
   /* ---------------- Choosing the storage backend ----------------
      Default: the original single-record storage, exactly as before.
      The separate-record storage (js/storage-v2.js) is experimental and off. It
@@ -5533,7 +5878,9 @@
       window.RebelGenerations.inspect().then(function (r) {
         var say = r.findings.filter(function (f) { return f.severity !== 'info'; });
         if (!say.length || storageUI.notice) return;
-        setStorageNotice({ text: say.slice(0, 2).map(function (f) { return f.message; }).join(' ') + (say.length > 2 ? ' (' + (say.length - 2) + ' more.)' : '') });
+        var staging = window.RebelStaged ? window.RebelStaged.recoveryActions(r) : [];
+        setStorageNotice({ text: say.slice(0, 2).map(function (f) { return f.message; }).join(' ') + (say.length > 2 ? ' (' + (say.length - 2) + ' more.)' : '') + (staging.length && !STAGED ? ' To review it, open this page with ?staged=1.' : ''),
+          buttons: staging.length && STAGED ? [{ label: 'Review…', run: function () { stagedRecovery(); } }] : [] });
       }, function () { /* a look that failed says nothing */ });
     }
     // The original database must not quietly grow a second library.

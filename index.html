@@ -32,6 +32,7 @@
                placeholder="Search books…" aria-label="Search books by title or author">
         <button id="btn-compare" class="btn btn-ghost" title="Compare this library with a backup file, without changing anything">Compare</button>
         <button id="btn-import" class="btn btn-ghost" title="Import a backup, or one or several Markdown / text / HTML files as new books">Import</button>
+        <button id="btn-staged" class="btn btn-ghost" title="Staged restore and the libraries kept on this device (experimental, opened with ?staged=1)" hidden>Staged restore…</button>
         <button id="btn-backup" class="btn btn-ghost" title="Download all books as a backup (one file, or a set of files for a large library)">Backup all</button>
         <button id="btn-theme-lib" class="btn btn-icon" title="Toggle light/dark theme">◐</button>
       </div>
@@ -220,6 +221,16 @@
   </div>
 </div>
 
+<!-- ========== STAGED RESTORE (D-025 P2, experimental, ?staged=1) ========== -->
+<div id="staged-modal" class="modal" hidden>
+  <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="staged-title">
+    <h2 class="modal-title" id="staged-title">Staged restore</h2>
+    <div id="staged-body" class="import-body"></div>
+    <p id="staged-status" class="import-status" role="status" aria-live="polite"></p>
+    <div id="staged-actions" class="modal-actions"></div>
+  </div>
+</div>
+
 <!-- ========== AUTOMATIC IMPORT ========== -->
 <div id="auto-modal" class="modal" hidden>
   <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="auto-title">
@@ -279,6 +290,7 @@
 <script src="js/store.js"></script>
 <script src="js/storage-v2.js"></script>
 <script src="js/generations.js"></script>
+<script src="js/staged.js"></script>
 <script src="js/diag.js"></script>
 <script src="js/app.js"></script>
 </body>
