@@ -32,11 +32,13 @@ const suites = [
   ['browser', 'browser/l0.browser.js'],
   ['browser', 'browser/l0-progress.browser.js'],
   ['browser', 'browser/generations.browser.js'],
+  ['browser', 'browser/staged.browser.js'],
+  ['browser', 'browser/staged-crash.browser.js'],
   ['browser', 'browser/privacy.browser.js'],
   ['browser', 'browser/service-worker.browser.js'],
   ['browser', 'browser/device-check.browser.js']
 ];
-if (scale) suites.push(['node', 'merge.scale.test.js'], ['node', 'backup.scale.test.js', ['--max-old-space-size=8192']], ['browser', 'browser/scale.browser.js'], ['browser', 'browser/storage-v2-scale.browser.js'], ['browser', 'browser/auto-import-scale.browser.js'], ['browser', 'browser/backup-scale.browser.js', ['--max-old-space-size=8192']]);
+if (scale) suites.push(['node', 'merge.scale.test.js'], ['node', 'backup.scale.test.js', ['--max-old-space-size=8192']], ['browser', 'browser/scale.browser.js'], ['browser', 'browser/storage-v2-scale.browser.js'], ['browser', 'browser/auto-import-scale.browser.js'], ['browser', 'browser/backup-scale.browser.js', ['--max-old-space-size=8192']], ['browser', 'browser/staged-scale.browser.js', ['--max-old-space-size=8192']]);
 
 let playwright = true;
 try { require.resolve('playwright'); } catch (e) { playwright = false; }

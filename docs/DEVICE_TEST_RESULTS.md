@@ -276,6 +276,48 @@ runs also lack: a restore on the device, a nonempty destination, or the real doc
 - Nothing about restore has been learned from the device. Restore into a nonempty >1 GB library remains the largest
   unbuilt risk (one atomic transaction; memory 2–3× the data).
 
+## Run 5 — D-025 P1 / D-026 L0 build `849569f` on Brave / Windows, 2026-12-06 (owner-reported)
+
+**Provenance.** Reported in words by the owner in the 2026-12-06 approval message for D-025 P2. No log, console output, timing, memory
+figure, file listing or screenshot was supplied, and the assistant did not run or observe any of it. Build: commit `849569f` (the P1 reader
+and instruments plus L0). Device: the owner's Windows laptop, Brave. Workload: the owner's **existing experimental new-storage (`?storage=v2`)
+library**, served on port 8081. Exact Brave/Chromium version and Shields settings were **not recorded**. Nothing from the library was sent to
+the repository or the container.
+
+**What the owner reported** (five checks, all passed):
+
+| # | Check | Reported |
+| --- | --- | --- |
+| 1 | The existing experimental v2 library appears | passed |
+| 2 | Start-up feels faster | passed (a *feeling*; not a measurement) |
+| 3 | Books and chapters open | passed |
+| 4 | A test chapter edit saves | passed |
+| 5 | The edit survives a refresh | passed |
+
+### What this establishes, and what it does not
+
+These five checks are **not** comprehensive integrity verification, **not** measured device performance, and **not** successful restoration
+testing, and nothing here should be read as any of those.
+
+| Question | Status |
+| --- | --- |
+| The P1 reader and L0 opened the owner's existing v2 library on Brave/Windows without refusing it | **Owner-reported** |
+| Ordinary editing and saving still work on that library with this build, and survive a reload | **Owner-reported** (one test chapter) |
+| Start-up is faster than before | **Owner-reported as a perception.** No time was recorded, so the synthetic 7.5/11.4/19.8 s → 3.0/4.1/6.2 s figures (Linux) are **not confirmed** on the device |
+| Every book, chapter, image and footnote of the real library is intact | **Not established.** Four things were opened and one was edited |
+| The L0 recount behaves correctly on the real library (counts corrected in memory, nothing written until a person edits) | **Not established.** Not examined |
+| The first save after a recount costs what the synthetic measurements say (see [the first-edit measurement](../tests/design/README.md)) | **Not established** on the device |
+| Restoring any backup, staged or otherwise, on this device | **Not established.** Not attempted; the staged restore did not exist at `849569f` |
+| Behaviour on the iPad | **Not tested** |
+
+### What it changes
+
+- P1 + L0 now have one real-device report on the owner's real library; the "unverified until the device confirms it" caveat on those two
+  items is reduced to the specific things above that were *not* checked.
+- It does not change any claim about restore, merge, backup integrity or performance, and it is **not** a basis for activating anything in
+  the owner's working library. D-025 P2 is built and tested only against synthetic libraries and isolated test profiles; its first
+  real-device run is to be done in a separate Brave profile (see [DEVICE_TESTING.md](DEVICE_TESTING.md), "Staged Restore: isolated profile").
+
 ## Investigation: 133 MB refused here, 170 MB accepted there
 
 Earlier measurement ([D-014](DECISIONS.md)): in Playwright's Chromium on Linux a
@@ -368,6 +410,9 @@ Chromium either way.
 
 ## Requested from the owner
 
+00. **D-025 P2 staged Restore (§M):** in a **separate Brave profile on `localhost:8082`** (never the working profile or port 8081), do
+   [DEVICE_TESTING.md §M](DEVICE_TESTING.md#m-staged-restore-in-an-isolated-brave-profile-d-025-p2) Part A (a small round trip), then Part B (the
+   nine-part backup, privately, in that profile only). Send words only: what you saw versus "Expected", times, highest memory, any prompt. Do not send files.
 0. **D-024 follow-up (Run 4):** on Brave/Windows, run **Check a backup…** on all nine files and send the result line; then
    restore them into a **separate profile** (not the working one) and report counts and any message. Note whether a
    multiple-downloads prompt appeared. Do not send the files.

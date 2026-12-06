@@ -316,6 +316,84 @@ library: Backup all and Check only read it.
 Report: browser and version, Windows or iPad model and iOS, library size, part size chosen, number of files, time
 for Backup all, any prompt or message, and whether the second device's books matched.
 
+## M. Staged Restore, in an isolated Brave profile (D-025 P2)
+
+**Do not do this in your working profile, on port 8081, or against your working research library.** The first real staged restore happens
+in a **separate Brave profile** that holds nothing of yours but a few throw-away test books. Everything below the line "Part B" uses your
+private nine-part backup *in that test profile only*; do not upload it, attach it or paste any of it anywhere.
+
+Two separate walls keep your working library out of reach: a **different Brave profile** (its own storage) and a **different address**
+(`localhost:8082`, not `8081`; storage is per origin). Neither is a substitute for the other; use both.
+
+What is being tested (headless Chromium on Linux has already run all of it; **none of it has run on Brave, on Windows, or on an iPad**):
+the Staged Restore builds the backup as a separate library, reads it back from storage, shows what differs, and only after a typed
+confirmation makes it the library in use. The previous library is kept; nothing is deleted.
+
+### Set up (once)
+
+1. **A new Brave profile.** Brave → the profile icon (top right) → *Add profile* → *Continue without an account*. Name it `Staged test`.
+   Do **not** sign in, do **not** turn on Sync, and do not import anything into it. (Alternative, from a command prompt:
+   `"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" --user-data-dir=C:\ws-staged-test` — adjust the path if Brave is
+   installed elsewhere.) Check the profile name in the window's title or the profile icon *before every step*.
+2. **A second server, on its own port.** In a command prompt, in the repository folder, on the branch `claude/library-manager`
+   (`git log -1` shows the build you are testing; note the commit id):
+
+   ```bash
+   node tests/device/serve.js 8082
+   ```
+
+   Leave your usual `8081` server alone. Open **`http://localhost:8082/?storage=v2&staged=1`** in the **`Staged test`** profile only.
+   The `?staged=1` switch lasts for that page load only; it is not remembered. Over plain `http` the service worker is off: expected.
+3. **Give the profile a library.** A staged restore replaces a library that already exists, so create one: press the new-book card,
+   name a book `Test one`, add a chapter, type a few words. (An empty browser uses the ordinary Restore, which this does not touch.)
+   Reload once and make sure the book is still there. **Expected:** a **Staged restore…** button in the toolbar.
+
+### Part A — a small round trip (about 10 minutes)
+
+1. Make two or three more test books with a few paragraphs each. Press **Backup all**; keep the file it downloads (this is also your
+   recovery file here). Then edit a book (add a sentence) so the library differs from the backup.
+2. **Staged restore… → Choose a backup to restore…** and pick that file.
+   **Expected:** "N books, M chapters, about … once stored", "Checked: every one of the N books matches its checksum", a line saying
+   how much room there is (advisory), and "Your current library … is not touched and stays the one in use".
+3. **Download recovery file**, tick the box, press **Create the staged copy**. **Expected:** progress, then a review screen:
+   "Checked from storage, not from memory: N books and M chapters were read back from the staged copy and every one matches", and
+   "How it differs from the library in use". The library you were using is still the one on screen.
+4. Type `ACTIVATE` and press **Activate the staged copy**. **Expected:** "The staged copy is now the library in use", then **Reload now**.
+   After the reload, the books are those of the backup (the sentence you added after backing up is gone from *this* library).
+5. **Staged restore… → Libraries on this device…**. **Expected:** the new library marked in use and the earlier one listed as kept.
+   Choose the earlier one, type `RETURN`, **Return to this library**, reload. **Expected:** the sentence you added is back. Nothing was deleted.
+6. Try the refusals, each of which should say plainly what is wrong and change nothing: choose a file that is not a backup; choose all
+   but one file of a multi-file backup if you have one; start a staged restore and press **Cancel and discard the copy** part-way.
+   After any of them, **Libraries on this device…** should list no unfinished copy.
+
+If any step differs from "Expected", stop and send the exact words on screen. That is a result.
+
+### Part B — your nine-part backup, in the test profile only
+
+Only after Part A passed. You will need roughly **twice the backup's size** in free disk space (the new copy is written beside the
+library in use; the plan screen tells you whether the browser thinks there is room).
+
+1. In the `Staged test` profile on `localhost:8082/?storage=v2&staged=1`: **Staged restore… → Choose a backup to restore…**, then select
+   **all nine files at once** (Ctrl+A in the file picker).
+2. **Expected, plan screen:** about 649 books and 9,000+ chapters, "every one of the N books matches its checksum", the size once stored,
+   and the room line. **Note how long reading and checking took.** If it says *Missing part …* or a checksum problem, send the exact text.
+3. Download the (small) recovery file, tick the box, **Create the staged copy**. Watch the progress; **note the time** for building and for
+   checking. Close other tabs first; if Brave's task manager (Shift+Esc) is handy, note the memory of this tab at its highest.
+4. **Expected, review screen:** every book read back from storage and matching; a list of anything restoring changed (usually
+   "changed: lastTotalWords" — the recount — and nothing else). **Do not activate yet.** Open the profile's other tabs: the library in use
+   should be exactly your three test books.
+5. If the review is clean, **activate** (type `ACTIVATE`) — in this test profile only — reload, open several of your books and check the
+   chapter text, the pictures and the footnotes against what you know of them. Then **Return** to the earlier library (type `RETURN`) and
+   confirm the test books are back.
+6. When finished: delete the `Staged test` profile (Brave → profile icon → *Manage profiles* → remove). Your working profile is
+   unchanged throughout.
+
+**Send back** (words only, no files, no book titles needed): the commit id; Brave and Windows versions; the profile used; for each step what
+you saw versus "Expected", with exact text for anything that differed; the size of the backup; time to read/check, to build, to verify;
+the highest memory you saw; the free-disk line; and whether Brave showed any prompt (storage permission, multiple downloads).
+What this does **not** test: the iPad, a power cut, or a library already as large as the backup. A report from Part B is what turns
+"works on synthetic libraries in Chromium on Linux" into "works on this laptop".
+
 ## D. If something goes wrong
 
 - The app and the check page never delete anything outside their own origin.
