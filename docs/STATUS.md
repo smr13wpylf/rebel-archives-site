@@ -1,10 +1,29 @@
 # Status
 
 **Branch:** `claude/library-manager` · **Base:** `main` at `a2926cd`
-**Updated:** 2026-12-05 (third session: D-026 L0 and D-025 P1) · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
+**Updated:** 2026-12-06 (fourth session: D-025 P2, staged Restore) · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
-the previously approved version. `CACHE_VERSION` is v33.
+the previously approved version. `CACHE_VERSION` is v34.
+
+## D-025 P2 — staged Restore (2026-12-06, owner-approved for synthetic libraries and isolated test profiles only)
+
+Real-device report first: the owner reports five practical checks passed on Brave/Windows for `849569f` (existing v2 library appears, start-up feels faster, books/chapters open,
+a test chapter edit saves and survives a refresh). Recorded as [Run 5](DEVICE_TEST_RESULTS.md#run-5--d-025-p1--d-026-l0-build-849569f-on-brave--windows-2026-12-06-owner-reported).
+It is **not** integrity verification, measured performance or restore testing.
+
+Built behind `?staged=1` (new storage only; per page load; never stored): plan → room check → recovery file → separate generation database in ≤48 MiB transactions → read back from
+storage and checked against a manifest → review → typed `ACTIVATE` → atomic switch → reload; return to a kept library (typed `RETURN`); cancel/discard only what the operation made;
+crash recovery. Decisions: [D-027](DECISIONS.md) (before building) and its addendum (what was built and measured). **Nothing activates in any real library, nothing is deleted or
+migrated, nothing is deployed or merged.** All numbers are headless Chromium on Linux with synthetic libraries.
+
+* **Scale (0.5 / 1 / 2 GB, 650 books, 9,016 chapters):** stage + verify 31 / 44 / 74 s; transactions 13 / 23 / 43, largest 48.0 MiB, none over 96 MiB; peak JS heap above idle 119 / 112 /
+  131 MB (target ≤ 500); every book read back from storage; one changed character found; the library in use byte-identical until approval. All targets met.
+* **Tests:** `staged.test.js` 46, `staged.browser.js`, `staged-crash.browser.js` (SIGKILL at 20 boundaries + 10 random points), `staged-scale.browser.js` 33; full run-all result in the addendum.
+* **L0 first edit:** 652 records / 11.4 MB in one transaction of 0.2–0.4 s (by `complete`), independent of size; the recount itself writes nothing. **Finding, not changed:** the
+  "Saved" label is set when the write is queued, before the transaction completes (see the addendum).
+* **Found and fixed during testing:** recount spuriously invalidating the recovery file; replaced duplicate ids not reported; manifest vs an edited generation.
+* **Next:** the owner's isolated-profile run, [DEVICE_TESTING.md §M](DEVICE_TESTING.md#m-staged-restore-in-an-isolated-brave-profile-d-025-p2), then review. Known limitations: addendum.
 
 ## D-026 L0 and D-025 P1 (2026-12-05, owner-approved; separate commits)
 

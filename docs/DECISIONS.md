@@ -85,6 +85,76 @@ after a report built from storage. After activation the page reloads so every in
 **Backup format, `sanitizeBook()` and the original storage are unchanged.** `backup.js` gains two optional, backwards-compatible hooks used for planning/staging: `read()`
 awaits a promise returned by `onBook`, and `hashAll` hashes every book's bytes even without a trailer; `onBook` receives `{sha256, bytes}` as a third argument.
 
+### D-027 addendum — P2 built and measured (2026-12-06)
+
+**Everything below is headless Chromium on Linux with synthetic libraries. Nothing here is a Brave, Windows or iPad result.** Built behind `?staged=1`, new storage only
+(`?storage=v2`): `js/staged.js` (engine), the "Staged restore…" dialog in `js/app.js`, `RebelBackup.read` hooks. The original storage, `sanitizeBook()` and the backup format are
+unchanged. `CACHE_VERSION` is v34. No library is ever deleted; nothing is activated except in test libraries; nothing is migrated.
+
+**What it does.** Plan (read-only: every book read, checked against its checksum, hashed; refuse a record over 96 MiB, a book over 400 MB, a damaged/tampered/incomplete set, a file
+that is not library-shaped) → storage-room check (advisory, says so) → recovery file gate (as for any restore) → operation lock + identity record + **separate generation
+database**, written in bounded transactions → manifest + library + control in the last transaction → verification **read back from storage book by book** against the manifest
+(fingerprints of every record, chapter lists, orphans, counts, order) → review with the difference from the library in use → typed `ACTIVATE` → the switch (first switch: one
+transaction on the anchor that checks the write generation, the pointer and the operation and writes the pointer; later switch: fence, then move the pointer) → reload. Return to a
+retained library is a switch of its own (typed `RETURN`). Cancel/Discard remove only this operation's own generation after confirming its identity.
+
+**Measured (staged-scale.browser.js, real dialog, on-disk profile; source = multi-part backup set, 650 books, 9,016 chapters, embedded images; idle heap 2 MB):**
+
+| Library | Backup files | Plan (read + checksum all) | Stage + verify | Re-verify from storage | Write transactions | Largest tx | Peak JS heap above idle | Browser RSS idle → peak | Profile growth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.5 GB | 3 files, 526 MB | 11 s | 31 s (writing 22 s) | 7 s | 13 | 48.0 MiB (median 47.7) | 119 MB | 808 → 1,201 MB | 412 MB |
+| 1 GB | 5 files, 1,015 MB | 12 s | 44 s (30 s) | 13 s | 23 | 48.0 MiB (47.6) | 112 MB | 810 → 1,190 MB | 889 MB |
+| 2 GB | 10 files, 2,020 MB | 17 s | 74 s (50 s) | 21 s | 43 | 48.0 MiB (47.6) | 131 MB | 811 → 1,231 MB | 1,875 MB |
+
+Targets, honestly: default transaction ≈ 48 MiB **met** (every large transaction is 47.6–48.0 MiB), none over 96 MiB **met** (counted by an independent per-`put` wrapper, not by the
+engine), peak additional JS heap ≤ 500 MB **met** (112–133 MB), every staged book read back from storage **met** (650/650 books, 9,016/9,016 chapters at each size), one changed character in
+one chapter **found** at each size (and the same copy passes again once the character is put back), the library in use byte-for-byte unchanged before approval **met**, cancel/discard
+leaves nothing **met**. Not measured and not claimed: Brave/Windows/iPad; a source with a few very large (≈90 MiB) single records beyond the refusal test; a library already of this size
+in use at the time (the active library here was a few books, so *disk* needs ≈ source size plus what is already stored, and IndexedDB compresses this synthetic noise to about 0.9×:
+real photographs will compress less, so plan for ≈ 1× the backup size). Browser RSS is the sum over processes and counts shared pages more than once (an upper bound); it includes the
+~0.8 GB the browser itself uses at idle.
+
+*Before/after.* Before P2 the only way to replace a library was Restore entire library: one atomic transaction whose size was the library (D-024: ~600 MB refused in a persistent profile;
+memory 2–3× the data). After: the same backup is written in 13–43 transactions of ≤ 48 MiB, verified from storage, and the library in use is not touched until the switch. The old
+Restore path is unchanged and still available.
+
+**Tests (all new, all passing):** `staged.test.js` 46; `staged.browser.js` 102 (sections: flag; whole flow; equivalence with ordinary Restore field for field; preservation of ids, content,
+images, covers, notes, provenance, dates, history, settings; cancellation at planning/staging/verifying/review/kept/failed write; storage room; lock between tabs and 14 simultaneous
+starts; an edit in another tab during staging refuses activation; 24 save-vs-activation races, 15 saved/9 activated/0 both/0 lost; stale tabs; 11 kinds of damaged stored records;
+later switches, returning, kept libraries, missing/damaged libraries; compatibility shapes); `staged-crash.browser.js` 184 + 10 (SIGKILL of the whole browser at 20 named boundaries
+including a later switch fenced but not moved, and 10 random mid-staging points; every recovery path run; the build before P1 refuses plainly, the P1 build follows the pointer and
+preserves the control record); `staged-scale.browser.js` 33 (above). REGRESSION_LINE
+
+**Concurrency findings.** (1) The final concurrency check and the write that makes every other tab refuse are one IndexedDB transaction (proved in P1, exercised here 24× with varying
+offsets); no write can fall between them. (2) The tab that runs the operation cannot save (`stagedHold` takes the write chain), so it cannot invalidate its own check. (3) A tab
+that missed the broadcast is refused by the storage itself on its next save (`BlockedStorage`/`ConflictError`); nothing is written to either library (tested). (4) **Found and fixed by the tests:**
+the L0 background recount could change `lastTotalWords` in memory between "recovery file downloaded" and "Create the staged copy", which invalidated the recovery file for no reason
+the person could see; the recount now stands aside while the staged dialog is open and does not adopt a result computed while one opened. (5) **Found and fixed:** a duplicate book id
+renumbered at staging was not named in the report. (6) **Found and fixed before shipping:** a manifest checked against a generation that had since been edited would call a
+retired library damaged on "return"; the manifest carries `gen` and is used only while it still equals the library's write generation (structural check otherwise).
+
+**The L0 first-edit investigation (D-027 §13; `tests/design/first-edit.js`; stored counts deliberately stale; 650 books, ~9,045 chapters).** The recount (6/10/17 s at 0.5/1/2 GB)
+opens **no** read-write transaction at any size (the rule holds). The first save a person causes afterwards writes **652 records** (650 books + 1 chapter + the library record), **11.4 MB**,
+in one transaction that took **266 / 220 / 353 ms** from open to `complete` at 0.5 / 1 / 2 GB (a second run of the same: 197–393 ms); a second edit writes 3 records in 4–13 ms. So the cost is
+a few hundred milliseconds once, independent of library size, and is **not** a problem; nothing was changed. **A different finding, not changed here:** the "Saved" label is set by
+`flushSave()` right after the write is *queued* (`js/app.js`, `finally` block), about 220–350 ms (first save) or 5–13 ms (ordinary save) **before** the transaction completes. A failure is
+reported afterwards as "Not saved", so nothing is silently lost, but the label is optimistic by that interval, against the rule "report success only after `oncomplete`". It predates P2
+and is outside this approval; a fix (label on the save promise) is small and should be its own reviewed change.
+
+**Known limitations.** Needs an existing saved library in the destination (an empty one uses ordinary Restore). New storage only; no migration. A record over 96 MiB or a book over 400 MB is refused
+at planning with the reason (tested with a real ~100 MiB chapter). Library-shaped backups only (bare list / single book → Import as copies). Roughly 1–2× the backup's size of free disk while
+staging, and **superseded libraries are kept and never deleted** (each activation adds one to the retained list; deletion tooling is not approved). *Return* leaves edits made since activation in the
+other library. The stale-tab notice is shown on the shelf; a tab sitting in the editor sees "Not saved" (and nothing is written). BroadcastChannel is best-effort (the storage refuses stale writes regardless).
+Web Locks, the quota estimate and IndexedDB crash behaviour were only exercised in Chromium; storage-room refusal was tested with an overridden `estimate()` and an injected `QuotaExceededError`
+on a write, **not** against a real full disk. SIGKILL is not a power cut. `sanitizeBook()` is a whitelist: a field added by Phase 3 must be added to it or restoring will drop it (the manifest reports
+dropped fields by name). The staged restore does not deduplicate, merge or touch settings.
+
+**Future compatibility (nothing built).** Stable book/chapter ids, per-record content fingerprints (the manifest), source provenance per book, and read access by book/chapter ranges are exactly what
+D-026 L1–L3, Phase 3 metadata, bookshelves/Master Catalogue and a Research Inbox need; indexes remain rebuildable from records, and nothing here assumes any particular provider or AI.
+
+**Recommended next gate.** The owner runs [DEVICE_TESTING.md §M](DEVICE_TESTING.md#m-staged-restore-in-an-isolated-brave-profile-d-025-p2) in a separate Brave profile (Part A, then Part B privately) and
+reports; then review the report and the limitations above before any of: P3 staged Merge, activation in a real library, the "Saved"-label fix, deletion tooling for retained libraries.
+
 ---
 
 ## D-026 · PROPOSAL (not built): lazy loading (S3) — load the catalogue, fetch chapter text on demand — built on the same record access as D-025 — 2026-12-05

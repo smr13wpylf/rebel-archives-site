@@ -17,6 +17,20 @@ is *worth*, and the traps already fallen into.
 - `node tests/run-all.js` (Playwright via `NODE_PATH=$(npm root -g)`) passes **23 suites**;
   `--scale` adds the 156 MB suites.
 
+## D-025 P2: staged Restore (2026-12-06)
+
+`js/staged.js` + the "Staged restore…" dialog (`?staged=1`, new storage only). Read [D-027 and its addendum](DECISIONS.md) first. Things that will cost time:
+- **Everything is synthetic and headless Chromium on Linux.** The owner's Run 5 (`849569f`, five checks on Brave/Windows) says nothing about staged restore, which did not exist then. The
+  first real run is to be in a separate Brave profile ([DEVICE_TESTING.md §M](DEVICE_TESTING.md#m-staged-restore-in-an-isolated-brave-profile-d-025-p2)); do not describe it as device-verified before then.
+- **Nothing in a real library activates, deletes or migrates.** `?staged=1` is per page load and is never stored; the working library (port 8081) must never see it.
+- The final check and the write that stops other tabs are **one** IndexedDB transaction; do not split them. The initiating tab holds its own write chain (`stagedHold`).
+- Anything that discards a database must first confirm `meta/stage.opId`; discard deletes the database **first**, the operation record second; never discard what the anchor's control names.
+- The manifest is used only while `manifest.gen === control.gen`; a later edit makes the check structural, by design.
+- The L0 recount must stand aside for any dialog that compares the library with a recovery file (`recountBlocked`); a derived count changing under the dialog invalidated the recovery file.
+- `sanitizeBook()` is still a whitelist: a Phase 3 field must be added there or staged restore drops it (the report names dropped fields).
+- Tests: `tests/browser/staged*.browser.js` (`ONLY=a,b,…` selects sections; Chromium locks a killed profile: the crash suite removes `Singleton*`). Scale: `SIZES=500,1000,2000 node --max-old-space-size=8192 tests/browser/staged-scale.browser.js`.
+- Open finding: the "Saved" label precedes the transaction's `complete` (addendum); unchanged, awaiting a decision.
+
 ## Real-device D-024 result and what is proposed next (2026-12-05, second session)
 
 The owner reports (not verified by the assistant; no logs supplied) that Brave/Windows produced and downloaded a **five-part**
