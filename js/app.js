@@ -584,7 +584,8 @@
 
   function recountBlocked() {
     return !!(pendingImport || importBusy || storageFailed || backend.name === 'blocked' ||
-      (backupView && backupView.running) || (autoModal && !autoModal.hidden) || (progressModal && !progressModal.hidden));
+      (backupView && backupView.running) || (autoModal && !autoModal.hidden) || (progressModal && !progressModal.hidden) ||
+      (stagedModal && !stagedModal.hidden));            // the staged restore's recovery file is checked against the library as it stood
   }
 
   function recountWorkFor(book) {
@@ -627,6 +628,7 @@
 
   function recountAdopt(w) {
     var book = w.book;
+    if (recountBlocked()) return;                                                // a dialog opened while this was being counted: leave the library as the dialog saw it
     if (getBook(book.id) !== book) return;                                       // replaced or removed meanwhile
     if (book.chapters.length !== w.chs.length) { return; }
     for (var k = 0; k < w.chs.length; k++) if (book.chapters[k] !== w.chs[k] || w.chs[k].content !== w.texts[k]) return;

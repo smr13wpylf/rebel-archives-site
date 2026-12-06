@@ -332,7 +332,10 @@
         done(h);
       }).then(function (h) {
         if (!h.library || !h.control) { return fin({ ok: false, mode: 'none', books: 0, chapters: 0, bytes: 0, problems: [{ book: '', title: '', problem: 'The copy is incomplete: it has no ' + (!h.library ? 'library' : 'control') + ' record.' }], ms: Date.now() - t0 }); }
-        var ids = h.library.books || [], man = h.manifest, byId = Object.create(null), mode = man ? 'manifest' : 'structure';
+        // The manifest describes the copy as staged (write generation 1). Once the copy has been edited, or fenced and un-fenced by a
+        // switch, its write generation has moved and the manifest no longer describes it: only its structure can be checked then.
+        var man = h.manifest && h.manifest.gen === h.control.gen ? h.manifest : null;
+        var ids = h.library.books || [], byId = Object.create(null), mode = man ? 'manifest' : 'structure';
         if (man) {
           man.books.forEach(function (m) { byId[m.id] = m; });
           if (man.books.length !== ids.length || man.books.some(function (m, i) { return m.id !== ids[i]; })) bad('', '', 'The library record does not list the same books, in the same order, as the manifest.');
@@ -623,7 +626,7 @@
         var lib = {}, placed = false;
         Object.keys(libraryRecord).forEach(function (k) { lib[k] = k === 'books' ? ids : libraryRecord[k]; if (k === 'books') placed = true; });
         if (!placed) lib.books = ids;
-        var manifest = { format: 1, created: Date.now(), books: entries, totals: { books: entries.length, chapters: sumBy(entries, function (e) { return e.chapters; }), bytes: sumBy(entries, function (e) { return e.bytes; }) } };
+        var manifest = { format: 1, gen: 1, created: Date.now(), books: entries, totals: { books: entries.length, chapters: sumBy(entries, function (e) { return e.chapters; }), bytes: sumBy(entries, function (e) { return e.bytes; }) } };
         return combine(entries.map(function (e) { return e.fingerprint; })).then(function (h) {
           manifest.hash = h; job.manifestHash = h;
           var stage = { opId: job.originId, kind: KIND, created: job.createdAt, phase: 'staged', staged: Date.now(), books: entries.length };
