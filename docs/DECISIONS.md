@@ -118,12 +118,12 @@ real photographs will compress less, so plan for ≈ 1× the backup size). Brows
 memory 2–3× the data). After: the same backup is written in 13–43 transactions of ≤ 48 MiB, verified from storage, and the library in use is not touched until the switch. The old
 Restore path is unchanged and still available.
 
-**Tests (all new, all passing):** `staged.test.js` 46; `staged.browser.js` 102 (sections: flag; whole flow; equivalence with ordinary Restore field for field; preservation of ids, content,
+**Tests (all new, all passing):** `staged.test.js` 46; `staged.browser.js` 194 (sections: flag; whole flow; equivalence with ordinary Restore field for field; preservation of ids, content,
 images, covers, notes, provenance, dates, history, settings; cancellation at planning/staging/verifying/review/kept/failed write; storage room; lock between tabs and 14 simultaneous
 starts; an edit in another tab during staging refuses activation; 24 save-vs-activation races, 15 saved/9 activated/0 both/0 lost; stale tabs; 11 kinds of damaged stored records;
-later switches, returning, kept libraries, missing/damaged libraries; compatibility shapes); `staged-crash.browser.js` 184 + 10 (SIGKILL of the whole browser at 20 named boundaries
+later switches, returning, kept libraries, missing/damaged libraries; compatibility shapes); `staged-crash.browser.js` 199 = 184 boundary + 10 random + 5 older-build (SIGKILL of the whole browser at 20 named boundaries
 including a later switch fenced but not moved, and 10 random mid-staging points; every recovery path run; the build before P1 refuses plainly, the P1 build follows the pointer and
-preserves the control record); `staged-scale.browser.js` 33 (above). REGRESSION_LINE
+preserves the control record); `staged-scale.browser.js` 33 (above). **Full regression (`node tests/run-all.js`, run after the last code change): 31 suites, all passed, 0 failed** — including every earlier suite unchanged (compare 38, merge 63, store 88, generations 39 + 102, backup 53 + 60, import/bulk/docx/batches/auto-import, restore 22, security 64, L0 30 + 20, storage-v2 40, service worker 16, privacy 9). The `--scale` set (which now also runs `staged-scale`) was not re-run in full; `staged-scale` was run on its own at 0.5/1/2 GB.
 
 **Concurrency findings.** (1) The final concurrency check and the write that makes every other tab refuse are one IndexedDB transaction (proved in P1, exercised here 24× with varying
 offsets); no write can fall between them. (2) The tab that runs the operation cannot save (`stagedHold` takes the write chain), so it cannot invalidate its own check. (3) A tab

@@ -19,7 +19,7 @@ migrated, nothing is deployed or merged.** All numbers are headless Chromium on 
 
 * **Scale (0.5 / 1 / 2 GB, 650 books, 9,016 chapters):** stage + verify 31 / 44 / 74 s; transactions 13 / 23 / 43, largest 48.0 MiB, none over 96 MiB; peak JS heap above idle 119 / 112 /
   131 MB (target ≤ 500); every book read back from storage; one changed character found; the library in use byte-identical until approval. All targets met.
-* **Tests:** `staged.test.js` 46, `staged.browser.js`, `staged-crash.browser.js` (SIGKILL at 20 boundaries + 10 random points), `staged-scale.browser.js` 33; full run-all result in the addendum.
+* **Tests:** `staged.test.js` 46, `staged.browser.js` 194, `staged-crash.browser.js` 199 (SIGKILL at 20 boundaries + 10 random points + older builds), `staged-scale.browser.js` 33; **full run-all: 31 suites, all passed**.
 * **L0 first edit:** 652 records / 11.4 MB in one transaction of 0.2–0.4 s (by `complete`), independent of size; the recount itself writes nothing. **Finding, not changed:** the
   "Saved" label is set when the write is queued, before the transaction completes (see the addendum).
 * **Found and fixed during testing:** recount spuriously invalidating the recovery file; replaced duplicate ids not reported; manifest vs an edited generation.
