@@ -6,6 +6,87 @@ writes the next line of code.
 
 ---
 
+## D-027 · D-025 P2 — staged Restore: the decisions made before building it — 2026-12-06
+
+**Status: decided BEFORE implementation, at the owner's instruction ("Record any new architectural decisions before implementation"). An addendum to D-025 records what was built and measured.**
+Approval (owner, 2026-12-06, against commit `849569f`): P2 only — staged Restore behind `?staged=1`, synthetic libraries and isolated test profiles only.
+**Not approved and not built:** deletion of any library, activation in the working library, migration of existing storage, automatic deduplication, S2/S4, P3 (staged Merge),
+L1, metadata UI, AI. Owner-reported device result for `849569f` (Brave/Windows, five practical checks) is recorded in DEVICE_TEST_RESULTS.md; it is not an integrity check.
+
+D-025's design stands (option F, anchor + generations, one small atomic switch). This record fixes the points D-025 left open and the ones P1's testing showed
+needed a rule. Each is a decision, with the reason.
+
+**1. The operation record carries the whole operation, and is the lock.** `meta/op` (P1) gains `phase` ∈ `staging → staged → verifying → verified → activating`, plus
+`base:{name, gen}` (the active library and its write generation when staging began), `source:{label, books, chapters, setId}` and `db` (the generation being built).
+It holds no manuscript text. A record whose holder is gone is "abandoned" (P1 rule) and is only replaced by an explicit take-over naming its id. *Keeping a staged copy
+for later keeps the record*, so a second operation cannot start until the first is activated or discarded: one staged copy at a time.
+
+**2. Identity before data.** The very first write into a new generation database is `meta/stage = {opId, kind, created, source…}`. Everything that may later
+discard a database first reads this record and requires `stage.opId` to equal the operation's id (or, for a database that holds no records at all, that the operation
+record names it). A database whose identity cannot be confirmed is reported, never discarded.
+
+**3. A manifest, written with the last transaction, is the intended content.** While staging, each book is read from the backup, checked against the backup's own
+SHA-256 (and against the checksum taken at planning time, so a file that changed between planning and staging is refused), passed through the existing
+`sanitizeBook(raw, i, true)` whitelist and `RebelMerge.uniqueIds`, split into records, and *each record is hashed as it is about to be written*. The per-book
+fingerprint is `SHA-256( recordHash(book) ‖ recordHash(chapter₁) ‖ … )` over canonical JSON of each record. The manifest (`meta/manifest`: per book id, title, chapter
+count, source sha256 + bytes, stored fingerprint, the list of fields sanitization changed) is written, with `meta/library` and `meta/control`, in the **last**
+transaction: a generation without its `control` is incomplete by definition (D-025). **Two different guarantees, kept apart in every report:**
+*(a) source integrity* — the bytes read from the file equal the checksum the backup was made with (or, for a backup without a trailer, the checksum taken at planning);
+*(b) stored integrity* — the records read back from IndexedDB equal what sanitization was *meant* to produce. Anything sanitization changed (always at least `lastTotalWords`,
+recomputed exactly as a restore does today; unknown fields dropped by the whitelist; a missing id minted) is named per book as a *permitted transformation*; it is never
+presented as a checksum match of the original bytes. Bytes that differ from the file by design are not "corruption", and bytes that differ from the manifest are.
+
+**4. Verification reads storage, not memory.** A fresh connection walks the generation book by book in library order: the book record, its chapter keys (a key range,
+so an orphan or a missing chapter is visible), then the chapters a few at a time, each re-hashed. Checked: every chapter id the book lists exists and nothing else does
+(per-book key count, and the store's total count against the manifest), the fingerprint, the `library` record lists exactly the planned ids in order, `control` exists.
+It never loads the library whole and never treats an unreadable record as an empty one. Memory is one record group.
+
+**5. Transaction budget.** Staging batches whole records into transactions of ≈48 MB (configurable, default 48 MiB); never above 96 MiB. A record is measured as the
+length of its strings, doubled when the string holds a character above U+00FF (the structured clone stores such strings as UTF-16). A book may span several
+transactions. **A single record larger than the hard limit is refused at planning** ("this chapter alone is X MB"), before anything is created: fail safe and say so, never
+exceed. A book larger than the reader's existing 400 MB per-book limit is likewise refused by the reader. These are documented limitations, not silent ones.
+
+**6. The tab that runs the operation cannot write.** For the duration the app takes the write queue (`writeChain`): any save or commit this tab would make waits behind the
+operation, and a stale save after activation is refused by the storage module. The dialog is modal. Pending edits are flushed before staging begins and the recovery-file
+stamp is rechecked. Other tabs are not stopped; their edits move `control.gen` and **activation then refuses**.
+
+**7. The switch.** Exactly D-025's addendum protocol, with two additions:
+(i) the operation record is **deleted in the same transaction that moves the pointer**, so "activated" and "operation finished" cannot disagree after a crash;
+(ii) switching to a generation that carries a retire marker (a previous library being returned to) first removes that marker in one small transaction (checking the
+generation is complete and its write generation is the one just read); a crash after that leaves an ordinary unreferenced-but-complete database, never a half-state.
+The first switch is one transaction on the anchor. A later switch is: fence the active generation (check `gen`, write `retiredTo`), then move the pointer (check the pointer
+still names it and the operation is still ours, write `active`/`previous`/`retained`, delete the operation record). A crash between them is the "activation interrupted"
+state P1 already recognises; recovery is *Finish* (the second step) or *Keep the previous library* (undo the marker), each one small transaction, no data touched.
+The anchor's `schema` only ever goes up (1 → 2) so an older build can never be let back in by a "return".
+
+**8. `retained`.** The anchor's control gains `retained: [names…]`, most recent first: every complete library that is not active (the original anchor library included).
+`previous` stays as P1 defined it. P1 builds keep unknown control fields on every save (tested), so this is safe to add; a P1 build would merely call a retained library
+"unreferenced". Nothing deletes a retained library; the Storage panel lists them with books, chapters, date and source.
+
+**9. Returning to a retained library is a switch, not an undo, and says so.** Whatever was written in the current library after it was activated stays in it (it becomes
+retained) and does **not** appear in the library returned to. The dialog states this, shows the difference in books and last-edited time, offers the recovery file, and
+requires a typed word. Nothing is merged and nothing is deleted.
+
+**10. Discarding is narrow.** *Cancel* and *Discard* remove only the generation database the operation created, only after the identity check (2), only when the anchor's
+pointer does not name it as active/previous/retained, **database first, operation record second** (so a crash leaves a record that finds the database gone, not a
+database nobody remembers). A leftover with no operation record that names it is listed and offered nothing. Nothing is ever deleted after activation (deletion is outside the approval).
+
+**11. Scope of "restore" is exactly today's.** Library-shaped backup files only (a bare array or a single book is told to use *Import as copies*, as now); a backup whose
+checksums fail cannot be staged; device settings stay as they are on this device (the new library record is the *stored* active library record with `books` replaced);
+backups without checksums are accepted with the same plain wording as today. Book and chapter ids are kept; colliding ids are renumbered and reported, as now.
+
+**12. Behind `?staged=1`, per page load, not remembered.** The flag is never written to storage, so the working library is never exposed by a forgotten setting. Recovery
+and "return" buttons also need it; without it the P1 sentence still appears and says how to review. Activation needs the new storage (`?storage=v2`) and **the typed word ACTIVATE**
+after a report built from storage. After activation the page reloads so every in-memory structure is rebuilt from what is stored.
+
+**13. The L0 first-edit overhead is measured, not changed.** The 652-record first save after a recount is measured by transaction `complete`, not by the "Saved" label
+(`tests/design/first-edit.js`). The rule "a background recount never writes by itself" is unchanged; no storage redesign results from the investigation.
+
+**Backup format, `sanitizeBook()` and the original storage are unchanged.** `backup.js` gains two optional, backwards-compatible hooks used for planning/staging: `read()`
+awaits a promise returned by `onBook`, and `hashAll` hashes every book's bytes even without a trailer; `onBook` receives `{sha256, bytes}` as a third argument.
+
+---
+
 ## D-026 · PROPOSAL (not built): lazy loading (S3) — load the catalogue, fetch chapter text on demand — built on the same record access as D-025 — 2026-12-05
 
 **Status: L0 IMPLEMENTED (2026-12-05, see the addendum at the end of this decision); L1–L4 remain PROPOSED for the owner's review and nothing in the storage layer has changed.** Measurements are from
