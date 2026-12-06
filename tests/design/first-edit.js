@@ -53,8 +53,8 @@ const INSTRUMENT = () => {
   IDBObjectStore.prototype.put = function (v, k) { const r = this.transaction.__rec; if (r) { r.puts++; r.bytes += measure(v); if (this.name === 'books') r.books++; if (this.name === 'chapters') r.chapters++; } return put.apply(this, arguments); };
   IDBObjectStore.prototype.delete = function () { const r = this.transaction.__rec; if (r) r.deletes++; return del.apply(this, arguments); };
   // when the label says Saved, by the page's own clock
-  window.__saved = [];
-  new MutationObserver(() => { const s = document.querySelector('#save-status'); if (s && /Saved/.test(s.textContent)) window.__saved.push(performance.now()); }).observe(document.querySelector('#save-status'), { childList: true, characterData: true, subtree: true });
+  window.__saved = []; window.__labels = [];
+  new MutationObserver(() => { const s = document.querySelector('#save-status'); if (!s) return; window.__labels.push({ t: performance.now(), text: s.textContent }); if (/Saved/.test(s.textContent)) window.__saved.push(performance.now()); }).observe(document.querySelector('#save-status'), { childList: true, characterData: true, subtree: true });
 };
 
 (async () => {
@@ -83,8 +83,10 @@ const INSTRUMENT = () => {
       if (first) { await page.locator('.book-card:not(.book-card-new)').first().locator('.book-card-meta').click(); await page.waitForSelector('#editor'); await page.locator('#chapter-list > *').first().click(); await page.locator('#editor p').first().click(); await page.keyboard.press('End'); }
       await page.evaluate(() => { window.__editAt = performance.now(); });
       await page.keyboard.type(' x');
-      await page.waitForFunction(b => window.__saved.length > b.saved && window.__txs.length > b.n && window.__txs.slice(b.n).every(t => t.done), before, { timeout: 120000 });
-      const r = await page.evaluate(b => { const t = window.__txs.slice(b.n); const last = t[t.length - 1]; return { txs: t.map(x => ({ puts: x.puts, books: x.books, chapters: x.chapters, deletes: x.deletes, MB: +(x.bytes / 1e6).toFixed(2), ms: Math.round(x.done - x.t0), outcome: x.outcome, startedAfterEditMs: Math.round(x.t0 - window.__editAt) })), labelAfterEditMs: Math.round(window.__saved[b.saved] - window.__editAt), completeAfterEditMs: Math.round(last.done - window.__editAt) }; }, before);
+      await page.waitForFunction(b => window.__saved.some(x => x > window.__editAt) && window.__txs.length > b.n && window.__txs.slice(b.n).every(t => t.done), before, { timeout: 120000 });
+      const r = await page.evaluate(b => { const t = window.__txs.slice(b.n); const last = t[t.length - 1]; return { txs: t.map(x => ({ puts: x.puts, books: x.books, chapters: x.chapters, deletes: x.deletes, MB: +(x.bytes / 1e6).toFixed(2), ms: Math.round(x.done - x.t0), outcome: x.outcome, startedAfterEditMs: Math.round(x.t0 - window.__editAt) })), labelAfterEditMs: Math.round(window.__saved.filter(x => x > window.__editAt)[0] - window.__editAt), completeAfterEditMs: Math.round(last.done - window.__editAt) }; }, before);
+      r.labels = await page.evaluate(b => window.__labels.filter(l => l.t > window.__editAt - 50).map(l => Math.round(l.t - window.__editAt) + 'ms:' + JSON.stringify(l.text.slice(0, 40))), before);
+      console.log('  label changes after the keystroke: ' + r.labels.join(' | '));
       const tx = r.txs[r.txs.length - 1];
       console.log('  ' + label + ': ' + r.txs.length + ' transaction(s); the save wrote ' + tx.puts + ' records (' + tx.books + ' book records, ' + tx.chapters + ' chapter record(s), ' + tx.MB + ' MB) and took ' + tx.ms + ' ms from open to complete (' + tx.outcome + '); it started ' + tx.startedAfterEditMs + ' ms after the keystroke (the save delay); the label said Saved ' + r.labelAfterEditMs + ' ms after it, the transaction completed ' + r.completeAfterEditMs + ' ms after it');
       return r;
