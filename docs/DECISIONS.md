@@ -6,6 +6,39 @@ writes the next line of code.
 
 ---
 
+## D-029 · PROPOSAL (not built): "Saved" only after the IndexedDB transaction completes — 2026-12-06
+
+**Status: proposal with acceptance criteria and a regression-test plan; separately scoped; awaiting review.** Full text: [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md).
+
+**Finding (P2, measured).** `flushSave()` sets "Saved" in a `finally` block right after *queueing* the write, and `selectChapter()` also forces "Saved"; the label is therefore shown 4–13 ms (an ordinary edit)
+to 200–390 ms (the first save after a recount) before the transaction's `complete`. A later failure flips it to "Not saved", so nothing is lost silently, but it contradicts the rule that a save is reported
+only after `oncomplete`.
+
+**Proposed decision.** The label is a function of `dirty`, a new `inflight` write counter and `storageFailed`: "Not saved" if failed; "Saving…" if dirty or any write is unresolved; otherwise "Saved". One
+function, `refreshSaveStatus()`, is the only place allowed to write "Saved". No change to the storage layer, to save timing, to what is written, or to how failures are reported. Twelve regression tests
+(successful, delayed, failed, conflicting, blocked, unsaved-content-preserving, non-editor mutations, write-count unchanged) are written first and must fail on today's code where expected.
+
+**Not decided here.** A "leaving with unsaved work" prompt, automatic retry, hung-write timeout, new wording. Each needs its own decision. **Nothing implemented.**
+
+---
+
+## D-028 · PROPOSAL (not built): a Windows launcher and update manager with two separate environments — 2026-12-06
+
+**Status: proposal with acceptance criteria; high priority (owner); awaiting review; LAUNCH-0 (a read-only spike) is the only stage proposed for approval.** Full text: [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md).
+
+**The deciding fact.** A library lives in the browser's storage for one origin (scheme + host + port) in one browser profile. Build folders and servers can change freely; the **origin and profile must not**, and a
+launcher must never fall back to another port silently (it would look like an empty library).
+
+**Proposed decisions.**
+1. A small native Windows launcher (recommended: C# compiled on the owner's machine with the compiler Windows ships; fallback: Node if it is already installed), loopback-only, windowless, single-instance, with tray menu. A standalone desktop app is **not** proposed: it would be a new origin with a separate library (migration by backup/restore only, opt-in, later).
+2. **Two environments.** *My Writing Studio*: existing Brave profile, existing origin and port 8081, working build, no experimental flags. *Development Sandbox*: a separate Brave user-data directory, `localhost:8082`, sandbox build, optional flags (`?storage=v2`, `?staged=1`, `?diag=1`). Different ports cannot be configured equal; each server serves only its own build and `Host`; the working address never carries flags; **the launcher never reads, clears, migrates or replaces browser storage and never deletes a profile or build.**
+3. **Updates are approved, never automatic, and never networked by default.** A ZIP you choose is verified (hashes, required files, commit and `CACHE_VERSION` shown), installed to the **sandbox** only, and promoted to the working environment only by an explicit confirmation showing the rollback caveat (builds from before D-025 P1 refuse a library that a staged restore switched; tested in P2). The last N builds are retained; nothing is pruned without a listed, confirmed request.
+4. Port conflicts are reported (who/what, what is unchanged), never resolved by killing another process or changing the address.
+
+**Not decided here.** Whether to add the small flag-driven "Sandbox" badge to the app (the only app change contemplated; would be proposed separately); code signing; an optional network "fetch update" button; a standalone desktop shell. **Nothing implemented; nothing touches the owner's working origin.**
+
+---
+
 ## D-027 · D-025 P2 — staged Restore: the decisions made before building it — 2026-12-06
 
 **Status: decided BEFORE implementation, at the owner's instruction ("Record any new architectural decisions before implementation"). An addendum to D-025 records what was built and measured.**

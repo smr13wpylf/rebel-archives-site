@@ -8,6 +8,16 @@ are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 
 # NEXT — owner verification on the iPad, then decide S2
 
+LAUNCH. **High priority (owner, 2026-12-06): a Windows launcher and update manager with two environments.** Proposal and acceptance criteria written, **not built**:
+   [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md) / [D-028](DECISIONS.md). *My Writing Studio* (existing Brave profile, `localhost:8081`, no flags) and *Development Sandbox* (isolated Brave profile,
+   `localhost:8082`, optional flags), one-click start, server detection, port-conflict reporting, approved ZIP updates installed to the sandbox first and promoted explicitly, previous builds kept,
+   clear errors, no console window, origin and library untouched, no storage migration, no automatic install. Waiting on: answers to the questions in §6 (the address you open today, what
+   starts the server, whether Node is installed, the Brave path and profile folder) and approval of **LAUNCH-0 only** (a read-only report). Also records the long-term assessment of a standalone
+   desktop app (not recommended now: new origin, separate library).
+SAVE. **Separately scoped fix (owner, 2026-12-06): "Saved" only after the transaction completes.** Proposal, acceptance criteria and a 12-test regression plan written, **not built**:
+   [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md) / [D-029](DECISIONS.md). Waiting on approval to write the regression suite first, then the fix.
+**Standing restrictions (unchanged):** no P3, L1, S2/S4, metadata UI, AI, destructive migration, deletion tooling, deployment or merge; no activation in the working library; all P2 safety restrictions retained.
+
 00000. **Next approval gate (recommended): D-025 P2 real-device run, then P3 review.** P2 (staged Restore, `?staged=1`, new storage only) is built and
    green on **synthetic libraries in headless Chromium on Linux only** (results in [STATUS.md](STATUS.md) and the D-027 addendum in
    [DECISIONS.md](DECISIONS.md)). In this order: (a) the owner runs [DEVICE_TESTING.md §M](DEVICE_TESTING.md#m-staged-restore-in-an-isolated-brave-profile-d-025-p2)

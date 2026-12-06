@@ -6,6 +6,12 @@
 Nothing on this branch is deployed. `main` is unchanged and the live site runs
 the previously approved version. `CACHE_VERSION` is v34.
 
+## Proposals awaiting review (2026-12-06; documentation only, nothing implemented)
+
+* **Windows launcher and update manager, two environments** — [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md), [D-028](DECISIONS.md): *My Writing Studio* (existing profile, 8081, no flags) vs *Development Sandbox* (isolated profile, 8082, optional flags); approved updates land in the sandbox first. Needs the owner's answers (§6) and approval of LAUNCH-0 only.
+* **"Saved" only after the transaction completes** — [SAVE_STATUS_FIX_PROPOSAL.md](SAVE_STATUS_FIX_PROPOSAL.md), [D-029](DECISIONS.md): ten acceptance criteria, twelve regression tests written first.
+* D-025 P2's safety restrictions stand; P3, L1, deletion tooling, migration and any activation in the working library are not started.
+
 ## D-025 P2 — staged Restore (2026-12-06, owner-approved for synthetic libraries and isolated test profiles only)
 
 Real-device report first: the owner reports five practical checks passed on Brave/Windows for `849569f` (existing v2 library appears, start-up feels faster, books/chapters open,
