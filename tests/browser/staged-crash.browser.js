@@ -163,7 +163,7 @@ const EXPECT = (b) => {
     H.section('kill at ' + N + ' random points while the copy is being written');
     for (let i = 0; i < N; i++) {
       const kinds = ['before-batch', 'after-batch', 'book-staged'];
-      const b = kinds[Math.floor(Math.random() * 3)] + ':' + (1 + Math.floor(Math.random() * 9));
+      const k = kinds[Math.floor(Math.random() * 3)], b = k + ':' + (k === 'book-staged' ? Math.floor(Math.random() * 11) : 1 + Math.floor(Math.random() * 3));   // only points that are always reached
       const run = await scenario(b, 'activate', false);
       const { ctx, pg } = await reopen(run.dir);
       const a = await actionsOf(pg);
