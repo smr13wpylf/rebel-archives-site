@@ -1,7 +1,7 @@
 /* Rebel Archives — offline service worker.
    Network first with the cache as the offline fallback; bump CACHE_VERSION when files change. */
 
-var CACHE_VERSION = 'rebel-archives-v34';
+var CACHE_VERSION = 'rebel-archives-v36';
 
 var SHELL = [
   './',
@@ -19,8 +19,10 @@ var SHELL = [
   './js/generations.js',
   './js/diag.js',
   './manifest.webmanifest',
+  './icons/icon-48.png',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png'
 ];
 
 self.addEventListener('install', function (event) {
