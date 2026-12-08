@@ -5524,7 +5524,7 @@
 
   function afterStorageChosen() {
     var badge = $('#storage-badge');
-    if (badge) badge.hidden = backend.name !== 'v2';
+    if (badge) { badge.hidden = backend.name !== 'v2'; badge.setAttribute('data-storage', backend.name); }   // not displayed (css); kept for troubleshooting
     if (backend.name !== 'v2') return;
     /* D-025 P1: say, in words, what an interrupted restore or merge left behind. Read-only: it opens nothing for writing, creates
        nothing, deletes nothing and offers no button; the staged copies themselves arrive in a later phase. Silent when there is

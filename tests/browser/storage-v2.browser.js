@@ -40,7 +40,7 @@ const pretty = l => JSON.stringify(l, null, 2);
   await p2.goto(t.V2_URL); await p2.waitForSelector('.book-card');
   H.section('turned on, in an empty browser');
   H.ok(JSON.stringify(await p2.evaluate(async () => (await indexedDB.databases()).map(d => d.name).sort())) === JSON.stringify(['rebelArchives2']), 'only the new database exists: the original is not even created');
-  H.ok(await p2.locator('#storage-badge').isVisible(), 'the badge says which storage this is');
+  H.ok(await p2.locator('#storage-badge').isHidden() && await p2.locator('#storage-badge').getAttribute('data-storage') === 'v2', 'no badge is shown, but the page records which storage this is (for troubleshooting)');
   await fresh.close();
 
   /* ------------------------------------------------------------ */

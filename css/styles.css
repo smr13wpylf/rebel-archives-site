@@ -1031,9 +1031,8 @@ body.focus-mode .page {
 @media (max-width: 640px) { .merge-sidebyside { grid-template-columns: 1fr; } }
 
 /* ---------- Storage status ---------- */
-.storage-badge { margin-left: 8px; padding: 2px 8px; font-size: 11px; font-weight: 600; letter-spacing: .02em;
-  color: var(--accent); border: 1px solid var(--accent); border-radius: 10px; vertical-align: middle; white-space: nowrap; }
-.storage-badge[hidden] { display: none; }
+/* Not shown: the header stays clean. The element stays in the page and carries data-storage ("v2" or "legacy") for troubleshooting. */
+.storage-badge { display: none; }
 .storage-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 12px; font-size: 13px;
   border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--paper); }
 .storage-notice[hidden] { display: none; }
