@@ -1,0 +1,44 @@
+# Private library data must never reach the repository or the published site.
+# The published site is assembled from an explicit allowlist in
+# .github/workflows/pages.yml, so anything here is a second line of defence.
+
+# Library backups produced by "Backup all" — these contain the full manuscripts
+rebel-archives-backup-*.json
+*-backup-*.json
+backups/
+private/
+research/
+
+# Import manifests list a user's file names and fingerprints
+rebel-archives-import-manifest-*
+
+# Anything exported from the app for reading or printing
+*.docx
+*.epub
+exports/
+
+# Local working files
+node_modules/
+.cache/
+tmp/
+scratch/
+_site/
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
+.vscode/
+
+# Credentials — never belong in this repository at all
+.env
+.env.*
+*.pem
+*.key
+secrets*.json
+
+# generated device-test samples (synthetic, but large)
+tests/device/out/

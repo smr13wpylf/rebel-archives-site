@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Writing Studio — device check</title>
+<style>
+  body { font: 15px/1.45 -apple-system, system-ui, sans-serif; margin: 16px; max-width: 760px; color: #222; background: #fafafa; }
+  h1 { font-size: 20px; margin: 0 0 4px; } p.sub { margin: 0 0 14px; color: #666; }
+  button, select { font: inherit; padding: 8px 12px; margin: 0 6px 8px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; } td { border-top: 1px solid #ddd; padding: 5px 6px; vertical-align: top; }
+  .pass { color: #1a7f37; font-weight: 600; } .fail { color: #b3261e; font-weight: 600; } .info { color: #555; }
+  textarea { width: 100%; height: 150px; font: 12px ui-monospace, monospace; }
+  .warn { background: #fff4d6; border: 1px solid #e6c860; padding: 8px 10px; border-radius: 6px; }
+</style></head><body>
+<h1>Writing Studio — device check</h1>
+<p class="sub">Runs on synthetic data only. It touches nothing of yours: this address has storage of its own.</p>
+<p class="warn"><b>“Find the single-record limit”</b> writes records of up to 400 MB and can exhaust memory on a phone or tablet: run it last, and expect the page to reload on small devices. Keep this tab open and the screen awake until it finishes. Large sizes can take a minute and use a lot of memory; if the page reloads or Safari says it had a problem, <b>that is a result</b>: note it and try a smaller size.</p>
+<div>
+  Library size: <select id="size"><option>10</option><option selected>25</option><option>50</option><option>91</option><option>156</option></select> MB
+  <button id="run">Run checks</button> <button id="wipe">Delete this page’s test data</button>
+  <button id="limit">Find the single-record limit</button> <span id="limitnote" class="info"></span>
+</div>
+<table id="rows"></table>
+<p><b>Results to send back</b> (copy all):</p>
+<textarea id="out" readonly></textarea><br><button id="copy">Copy</button>
+<script src="../../js/store.js"></script>
+<script src="../../js/storage-v2.js"></script>
+<script src="../fixtures/scale-library.js"></script>
+<script src="device-check.js"></script>
+</body></html>
