@@ -1,5 +1,7 @@
 # Tasks
 
+> **DEVELOPMENT FROZEN (2026-12-08, owner's instruction).** Only [FREEZE.md](FREEZE.md) is current: the build to run, the shortest path to the working library, and the backlog. Everything below is backlog until the owner resumes.
+
 Phased plan for the library management upgrade. Current state and test results
 are in [STATUS.md](STATUS.md); the reasoning behind the design is in
 [DECISIONS.md](DECISIONS.md).

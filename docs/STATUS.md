@@ -1,5 +1,7 @@
 # Status
 
+> **DEVELOPMENT FROZEN (2026-12-08, owner's instruction).** Only [FREEZE.md](FREEZE.md) is current: the build to run, the shortest path to the working library, and the backlog. Everything below is backlog until the owner resumes.
+
 **Branch:** `claude/library-manager` · **Base:** `main` at `a2926cd`
 **Updated:** 2026-12-06 (fourth session: D-025 P2, staged Restore) · **Draft PR:** [#6](https://github.com/smr13wpylf/rebel-archives-site/pull/6)
 
