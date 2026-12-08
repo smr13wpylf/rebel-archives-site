@@ -13,16 +13,22 @@
      - who is listening on ports 8081, 8082 and 8090, with what command, and which app version a plain GET of /sw.js on your own machine reports;
      - finds Brave, lists its profile FOLDER NAMES and, for the working profile, the NAMES of the folders under IndexedDB, which spell out
        exactly which origins hold stored data (e.g. http_192.168.1.183_8081). It never opens, copies or reads any file inside those folders;
-     - finds installed Brave web-app shortcuts (.lnk files read as bytes: no script, no COM) and the arguments they use.
-   It then ASKS before each of two optional tests, described here and again on screen:
+     - lists EVERY entry (names and sizes only) under the working profile's IndexedDB, Storage, WebStorage, Local Storage, Service Worker and
+       Web Applications folders, so a newer storage layout shows up as "not recognised" instead of being silently skipped; lists the other
+       Brave user-data folders (other channels) and the folder a running Brave was started with, by name;
+     - finds installed Brave web-app shortcuts (.lnk files read as bytes: no script, no COM) and the arguments they use, and works out, by
+       arithmetic only, which start URL each installed app's ID corresponds to (see appIdFromManifestId in lib.js);
+     - reads inbound firewall rules naming node.exe and says, per network category, whether they allow or block inbound connections;
+     - reports free disk space and the size of the published app files (what one build would occupy).
+   It then ASKS before one optional test, described here and again on screen:
      TEST 1  temporary listeners: for about one second each, on a port the operating system chooses (NOT 8081/8082/8090), on 127.0.0.1,
              on 0.0.0.0 and on each private LAN address; each is connected to once from this same program and closed at once. Nothing is served.
-     TEST 2  windowless start: asks the signed Windows console host (conhost.exe --headless) to run node on a 1-line probe file in a new folder
-             under your temp directory, checks the probe ran, deletes the folder, and asks whether any window flashed. No script, no shortcut is created.
-   It never reads manuscripts, never touches a browser profile's contents, never writes anywhere but your temp directory (the report, and TEST 2's
-   probe folder), and contacts nothing but this computer. The report is copied to your clipboard and saved to
+   (The earlier TEST 2, a windowless-start probe with conhost --headless, was run once on the owner's laptop, did not work, and was removed:
+   no further experiments with undocumented hidden-start mechanisms.)
+   It never reads manuscripts, never opens, copies or modifies any file inside a browser profile (it lists names and sizes), never writes anywhere but
+   your temp directory (the report), and contacts nothing but this computer. The report is copied to your clipboard and saved to
    %TEMP%\writing-studio-launch0-report.txt. It contains private LAN addresses, folder names and file sizes; read it before you send it.
-   Options: --no-prompt (skip both tests)  --bind-test  --windowless-test  --pause  --expect <url>  --brave <path>  --profile <folder> */
+   Options: --no-prompt (skip the test)  --bind-test  --pause  --expect <url>  --brave <path>  --profile <folder>  --user-data <folder> */
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), net = require('net'), http = require('http'), dns = require('dns'), cp = require('child_process'), readline = require('readline');
 const L = require('./lib.js');
@@ -34,6 +40,7 @@ const isWin = process.platform === 'win32';
 const EXPECT_URL = opt('expect', 'http://192.168.1.183:8081/index.html?storage=v2');
 const BRAVE_EXE = opt('brave', 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe');
 const PROFILE_DIR = opt('profile', 'Default');
+const PAGES_ORIGIN = 'https://smr13wpylf.github.io';
 const expectedOrigin = (() => { try { return new URL(EXPECT_URL).origin; } catch (e) { return null; } })();
 const expectedHostIp = expectedOrigin ? new URL(expectedOrigin).hostname : null;
 const HOME = os.homedir(), USER = (() => { try { return os.userInfo().username; } catch (e) { return ''; } })();
@@ -92,7 +99,8 @@ function ask(question) {
   const appRoot = path.resolve(__dirname, '..', '..');
   const sw = readSafe(path.join(appRoot, 'sw.js'));
   note('This folder holds app version: ' + (L.parseCacheVersion(sw) || 'not found (is this the repository folder?)') + '   [' + redact(appRoot) + ']');
-  try { const fsInfo = fs.statfsSync(isWin && process.env.LOCALAPPDATA ? process.env.LOCALAPPDATA : os.tmpdir()); note('Free disk space where the launcher would keep builds: ' + sizeLabel(fsInfo.bavail * fsInfo.bsize)); } catch (e) { note('Free disk space: could not be read'); }
+  try { const fsInfo = fs.statfsSync(isWin && process.env.LOCALAPPDATA ? process.env.LOCALAPPDATA : os.tmpdir()); f.freeBytes = fsInfo.bavail * fsInfo.bsize; note('Free disk space where the launcher would keep builds: ' + sizeLabel(f.freeBytes)); } catch (e) { note('Free disk space: could not be read'); }
+  { const pub = ['index.html', 'sw.js', 'manifest.webmanifest', 'js', 'css', 'icons'].reduce((n, x) => { const q = path.join(appRoot, x); try { return n + (fs.statSync(q).isDirectory() ? dirSize(q, Date.now() + 8000).bytes : fs.statSync(q).size); } catch (e) { return n; } }, 0); f.buildBytes = pub; note('Published app files in this folder (what one build would occupy, before any unpacking overhead): ' + sizeLabel(pub)); }
   if (isWin && process.env.LOCALAPPDATA) { try { fs.accessSync(process.env.LOCALAPPDATA, fs.constants.W_OK); note('%LOCALAPPDATA% is writable by this user (no administrator rights needed).'); } catch (e) { note('%LOCALAPPDATA% is NOT writable?'); } }
   const lk = await new Promise(r => dns.lookup('localhost', { all: true }, (e, a) => r(e ? [] : a)));
   note('"localhost" resolves to: ' + (lk.map(a => a.address).join(', ') || 'unknown'));
@@ -100,7 +108,7 @@ function ask(question) {
   head('Windows, Smart App Control and signatures');
   {
     const rel = L.parseWindowsRelease(os.release());
-    f.windows = rel; f.ownerReportedWindows = 'Windows 10';
+    f.windows = rel; f.ownerReportedWindows = null;
     if (isWin) {
       const cv = L.parseRegQuery(sh('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'], 15000));
       const prod = cv.ProductName && cv.ProductName.value, disp = (cv.DisplayVersion && cv.DisplayVersion.value) || (cv.ReleaseId && cv.ReleaseId.value), ubr = L.regNumber(cv.UBR);
@@ -144,8 +152,8 @@ function ask(question) {
     if (st) { const prof = []; let cur = null; st.split(/\r?\n/).forEach(l => { const h = /^(\w+) Profile Settings/.exec(l.trim()); if (h) cur = h[1]; const m = /^State\s+(\w+)/.exec(l.trim()); if (m && cur) prof.push(cur + '=' + m[1].toLowerCase()); }); note('Windows Firewall profiles: ' + (prof.join(', ') || 'unreadable')); }
     const rules = sh('netsh', ['advfirewall', 'firewall', 'show', 'rule', 'name=all', 'dir=in', 'verbose'], 60000);
     if (rules) {
-      const found = []; rules.split(/\r?\n\r?\n/).forEach(block => { if (/Program:\s+.*node\.exe/i.test(block)) { const g = k => ((new RegExp('^' + k + ':\\s+(.*)$', 'mi')).exec(block) || [])[1] || '?'; found.push(redact(g('Program').trim()) + ' [' + g('Action').trim() + ', profiles ' + g('Profiles').trim() + ', enabled ' + g('Enabled').trim() + ']'); } });
-      note(found.length ? 'Inbound firewall rules naming node.exe: ' + found.join('; ') : 'No inbound firewall rule naming node.exe was found (Windows may ask the first time a server listens beyond this computer).');
+      f.firewallRules = L.parseFirewallRules(rules);
+      note(f.firewallRules.length ? 'Inbound firewall rules naming node.exe: ' + f.firewallRules.map(r => redact(r.program) + ' [' + r.action + ', profiles ' + r.profiles.join('+') + ', enabled ' + (r.enabled ? 'yes' : 'no') + ']').join('; ') : 'No inbound firewall rule naming node.exe was found (Windows may ask the first time a server listens beyond this computer).');
     } else note('Firewall rules could not be listed.');
   }
 
@@ -184,7 +192,7 @@ function ask(question) {
   note('Executable: ' + (f.braveExe ? redact(f.braveExe) : 'NOT FOUND at ' + redact(BRAVE_EXE)));
   if (f.braveExe) { try { f.braveVersion = L.highestVersion(fs.readdirSync(path.dirname(f.braveExe))); } catch (e) { /* none */ } note('Version (from its folder name): ' + (f.braveVersion || 'unknown')); }
   if (isWin) { const t = sh('tasklist', ['/FI', 'IMAGENAME eq brave.exe', '/FO', 'CSV', '/NH'], 15000); const n = t ? (t.match(/brave\.exe/gi) || []).length : 0; note('Brave is ' + (n ? 'running now (' + n + ' processes)' : 'not running now')); }
-  const userData = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'BraveSoftware', 'Brave-Browser', 'User Data') : null;
+  const userData = opt('user-data', null) || (process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'BraveSoftware', 'Brave-Browser', 'User Data') : null);
   f.userData = userData;
   if (!userData || !fs.existsSync(userData)) note('User Data folder: not found' + (userData ? ' at ' + redact(userData) : ''));
   else {
@@ -194,21 +202,51 @@ function ask(question) {
     const wp = path.join(userData, PROFILE_DIR);
     note('Working profile folder "' + PROFILE_DIR + '": ' + (fs.existsSync(wp) ? 'exists' : 'NOT FOUND'));
     const idb = path.join(wp, 'IndexedDB');
+    f.inventory = { unrecognised: [], sqlite: [], otherProfiles: [] };
     if (fs.existsSync(idb)) {
       const deadline = Date.now() + 25000;
       fs.readdirSync(idb).forEach(n => {
-        const o = L.parseIdbFolder(n);
-        if (!o || o.kind !== 'leveldb') return;
+        const c = L.classifyIdbEntry(n);
+        if (c.kind === 'sqlite') f.inventory.sqlite.push(L.asciiOnly(n));
+        else if (c.kind === 'unrecognised') f.inventory.unrecognised.push(L.asciiOnly(n));
+        if (c.kind !== 'origin-leveldb') return;
         const blob = path.join(idb, n.replace(/\.leveldb$/, '.blob'));
         const a = dirSize(path.join(idb, n), deadline), b = fs.existsSync(blob) ? dirSize(blob, deadline) : { bytes: 0, partial: false };
         const bytes = a.bytes + b.bytes;
-        f.idbOrigins.push({ origin: o.origin, bytes, sizeLabel: sizeLabel(bytes) + (a.partial || b.partial ? '+ (measurement cut short)' : '') });
+        f.idbOrigins.push({ origin: c.origin, bytes, sizeLabel: sizeLabel(bytes) + (a.partial || b.partial ? '+ (measurement cut short)' : '') });
       });
       f.idbOrigins.sort((x, y) => y.bytes - x.bytes);
-      note('Origins with stored data in the working profile (from folder names under IndexedDB; contents were not opened):');
-      if (!f.idbOrigins.length) note('   (none)');
+      note('Origins recognised in the traditional layout <scheme>_<host>_<port>.indexeddb.leveldb (names only; contents were not opened):');
+      if (!f.idbOrigins.length) note('   (none recognised)');
       f.idbOrigins.forEach(o => note('   ' + o.origin + '   ' + o.sizeLabel));
+      note('Not recognised under IndexedDB: ' + (f.inventory.unrecognised.concat(f.inventory.sqlite).join(', ') || 'nothing (every entry fits the traditional layout)'));
     } else note('No IndexedDB folder in the working profile.');
+    // every other storage area, names and sizes only: a newer layout would show up here
+    const areas = ['IndexedDB', 'Storage', 'WebStorage', 'Local Storage', 'Service Worker', 'File System', 'Web Applications', 'Shared Dictionary', 'databases'];
+    note('Storage areas in the working profile (top-level entry names and sizes only; nothing opened):');
+    areas.forEach(area => {
+      const dir = path.join(wp, area);
+      let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { note('   ' + area + ': not present'); return; }
+      const total = dirSize(dir, Date.now() + 8000);
+      note('   ' + area + ': ' + ents.length + ' entries, ' + sizeLabel(total.bytes) + (total.partial ? '+' : ''));
+      ents.slice(0, 40).forEach(e => { const q = path.join(dir, e.name), sz = e.isDirectory() ? dirSize(q, Date.now() + 4000).bytes : (() => { try { return fs.statSync(q).size; } catch (x) { return 0; } })(); note('      ' + L.asciiOnly(e.name) + (e.isDirectory() ? '/' : '') + '  ' + sizeLabel(sz)); });
+      if (ents.length > 40) note('      ... and ' + (ents.length - 40) + ' more');
+    });
+    // which installed apps this profile knows (folder names only; each is an app ID)
+    try { const mr = path.join(wp, 'Web Applications', 'Manifest Resources'); f.profileAppIds = fs.readdirSync(mr).filter(n => /^[a-p]{32}$/.test(n)); note('Installed-app IDs recorded in this profile (Web Applications/Manifest Resources, folder names): ' + (f.profileAppIds.join(', ') || 'none')); } catch (e) { f.profileAppIds = []; note('Installed-app IDs recorded in this profile: Manifest Resources folder not present'); }
+    // other places the library could be
+    try {
+      fs.readdirSync(path.dirname(userData)).forEach(n => { if (/^Brave-Browser/i.test(n) && n !== 'Brave-Browser') f.inventory.otherProfiles.push('other Brave channel folder ' + n); });
+    } catch (e) { /* none */ }
+    const others = (profiles.map(p => p.dir).filter(d => d !== PROFILE_DIR));
+    others.forEach(d => { const q = path.join(userData, d, 'IndexedDB'); if (fs.existsSync(q)) { let names = []; try { names = fs.readdirSync(q).map(n => L.classifyIdbEntry(n)).filter(c => c.origin && c.kind === 'origin-leveldb').map(c => c.origin); } catch (e) { /* skip */ } f.inventory.otherProfiles.push('profile "' + d + '" has IndexedDB origins: ' + (names.join(', ') || 'none recognised')); } });
+    if (f.inventory.otherProfiles.length) { note('Other profiles and Brave folders (names only):'); f.inventory.otherProfiles.forEach(x => note('   ' + x)); }
+  }
+  if (isWin) {
+    // Brave processes started with another --user-data-dir (an isolated test profile would show here while it is running)
+    const cmds = L.normalizePsJson(ps('Get-CimInstance Win32_Process -Filter "Name=\'brave.exe\'" | Select-Object CommandLine | ConvertTo-Json', 25000));
+    const dirs = {}; cmds.forEach(c => { const m = /--user-data-dir=(?:"([^"]+)"|(\S+))/.exec(c.CommandLine || ''); if (m) dirs[redact(m[1] || m[2])] = 1; });
+    note('Running Brave processes started with an explicit --user-data-dir: ' + (Object.keys(dirs).join('; ') || 'none (the default folder is in use, or Brave is not running)'));
   }
   if (isWin) {
     const roots = [process.env.APPDATA && path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), process.env.ProgramData && path.join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), process.env.USERPROFILE && path.join(process.env.USERPROFILE, 'Desktop'), process.env.PUBLIC && path.join(process.env.PUBLIC, 'Desktop')].filter(Boolean);
@@ -216,6 +254,19 @@ function ask(question) {
     roots.forEach(r => walk(r, 0));
     note('Installed Brave/Chromium web-app shortcuts (read as bytes; no script): ' + (f.appShortcuts.length ? '' : 'none found'));
     f.appShortcuts.forEach(s => note('   "' + s.name + '"  profile=' + s.profile + '  app-id=' + s.appId + (s.target ? '  target=' + s.target : '')));
+
+    // identity by arithmetic: which start URL does each installed app's ID correspond to? (candidates: the expected origin, every recognised origin, the Pages address, localhost forms)
+    const originsToTry = [expectedOrigin, PAGES_ORIGIN].concat(f.idbOrigins.map(o => o.origin), ['http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:8082', 'http://127.0.0.1:8082', 'http://localhost:8090', 'http://127.0.0.1:8090']).filter(Boolean);
+    const cands = L.candidateStartUrls(originsToTry, ['?staged=1', '?storage=v2&staged=1', '?diag=1']);
+    f.appIdentities = [];
+    const seenIds = {};
+    f.appShortcuts.concat((f.profileAppIds || []).filter(id => !f.appShortcuts.some(s => s.appId === id)).map(id => ({ name: '(recorded in profile, no shortcut found)', profile: PROFILE_DIR, appId: id }))).forEach(s => {
+      if (seenIds[s.appId + s.name]) return; seenIds[s.appId + s.name] = 1;
+      const url = L.identifyAppId(s.appId, cands);
+      f.appIdentities.push({ name: s.name, profile: s.profile, appId: s.appId, url, origin: url ? new URL(url).origin : null });
+      note('   app-id ' + s.appId + ' ("' + s.name + '")  ->  ' + (url ? 'start URL ' + url : 'no match among ' + cands.length + ' candidate URLs (its launch URL must be read in the browser)'));
+    });
+    note('(An app ID is a fingerprint of the URL the app was installed from. A match tells you which URL, hence which ORIGIN, the installed app opens; the library an origin holds is separate for every origin.)');
   }
 
   head('Tools a launcher could rely on');
@@ -224,7 +275,7 @@ function ask(question) {
   else note('(Windows only)');
 
   /* ------------------------------ optional tests ------------------------------ */
-  head('Optional tests (asked separately; both are described above and below)');
+  head('Optional test (asked first; described above and below)');
   const lan = f.addresses.filter(a => a.private && !a.linkLocal).map(a => a.address);
   if (flag('bind-test') || await ask('\nTEST 1: open short-lived listeners (about 1 second each) on a port the OS chooses, on 127.0.0.1, 0.0.0.0 and ' + (lan.join(', ') || 'no LAN address') + '; connect to each once from here; close at once. Nothing is served. Run it?')) {
     f.bind = [];
@@ -242,23 +293,17 @@ function ask(question) {
       });
       f.bind.push({ label, ok: r.ok, error: r.error }); note('listener on ' + label + ': ' + (r.ok ? 'allowed, reachable from this computer' : 'FAILED ' + r.error));
     }
-    note('(Reaching the server from the iPad also depends on the firewall and the network category; that cannot be tested from this computer.)');
+    note('(Reaching the server from the iPad also depends on the firewall rules and the network category; that cannot be tested from this computer. It needs its own test from the iPad.)');
   } else note('TEST 1 (temporary listeners): skipped');
 
-  if (isWin && (flag('windowless-test') || await ask('\nTEST 2: ask the signed Windows console host to run node hidden (conhost.exe --headless) on a 1-line probe file in a new folder under ' + redact(os.tmpdir()) + ', check it ran, delete the folder. No script is run and no shortcut is created. Run it?'))) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-launch0-'));
-    try {
-      const probe = path.join(dir, 'probe.js'), mark = path.join(dir, 'ran.txt');
-      fs.writeFileSync(probe, 'require("fs").writeFileSync(' + JSON.stringify(mark) + ', "node ran, pid " + process.pid);\n');
-      const t = Date.now();
-      sh(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'conhost.exe'), ['--headless', process.execPath, probe], 20000);
-      f.hiddenStart = fs.existsSync(mark);
-      note('conhost --headless start of node: ' + (f.hiddenStart ? 'worked (' + (Date.now() - t) + ' ms)' : 'did NOT run') + '.');
-      if (f.hiddenStart) { const flash = await ask('While that ran, did any extra window flash on screen?'); f.flash = flash; note('You reported a window flash: ' + (flash ? 'YES' : 'no / not noticed')); }
-      note('(This is a proxy: the real test is a shortcut that starts the launcher, which belongs to LAUNCH-1a and is checked by you then.)');
-    } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* temp */ } }
-  } else note('TEST 2 (hidden start): skipped');
 
+  head('How to confirm the working origin and installed apps yourself (read-only; nothing here changes anything)');
+  note('1. In Brave open  brave://web-app-internals  and find each installed app by the app-id above: it shows start_url and manifest_id.');
+  note('2. Open each installed Writing Studio app, press F12, choose Console and paste exactly these two lines (they print names, never your text):');
+  note('      location.origin + "  secure=" + isSecureContext');
+  note('      indexedDB.databases().then(d => console.log(d.map(x => x.name + " v" + x.version)))');
+  note('   (indexedDB.databases() lists database NAMES and versions only. Do not open, export or copy anything else.)');
+  note('3. The origin printed in step 2 is the one that holds the library that app shows. Compare it with the origin you consider the working one.');
   head('What this means');
   L.conclude(f).forEach(c => out((c.level === 'ok' ? '  [ok]        ' : c.level === 'attention' ? '  [ATTENTION] ' : '  [unknown]   ') + c.text));
   out('');

@@ -183,6 +183,73 @@ function highestVersion(names) {
   function cmp(a, b) { for (var i = 0; i < Math.max(a.length, b.length); i++) { var d = (a[i] || 0) - (b[i] || 0); if (d) return d; } return 0; }
 }
 
+/* ---------- Installed-app identity and storage layouts (added after the second real-device run) ---------- */
+
+/* Chromium's app ID for an installed web app. The rule (documented in Chromium's components/webapps/docs/identifiers.md: SHA-256, SHA-256 again,
+   hex, mapped to a-p) was checked here against a real, publicly known installed-app ID before being relied on: the YouTube PWA
+   (manifest id https://www.youtube.com/?feature=ytca) gives agimnkijcaahngcdmfeangaknmldooml, a 128-bit match (tests/launch0.test.js).
+   The input is the manifest id: this app's manifest names none, so it is the start URL with the fragment removed. Applying the rule needs no
+   access to the browser: a URL goes in, an ID comes out. It cannot say which origin holds data, only which URL an installed app was made from. */
+function appIdFromManifestId(url) {
+  var crypto = require('crypto'), u;
+  try { u = new URL(String(url)); } catch (e) { return null; }
+  u.hash = '';
+  var sha = function (b) { return crypto.createHash('sha256').update(b).digest(); };
+  return sha(sha(u.href)).subarray(0, 16).toString('hex').replace(/[0-9a-f]/g, function (c) { return String.fromCharCode(97 + parseInt(c, 16)); });
+}
+
+/* The URLs an installed Writing Studio app could plausibly have been made from, for the origins we have reason to think of.
+   Not a search of the internet: a short, explicit list, so a match means something. */
+function candidateStartUrls(origins, extraQueries) {
+  var paths = ['/', '/index.html'], queries = ['', '?storage=v2'].concat(extraQueries || []), out = [];
+  (origins || []).forEach(function (o) {
+    var base = String(o).replace(/\/+$/, ''), isPages = /\.github\.io(\/|$)/i.test(base);
+    (isPages ? ['/rebel-archives-site/', '/rebel-archives-site/index.html', '/'] : paths).forEach(function (p) {
+      queries.forEach(function (q) { out.push(base + p + q); });
+    });
+  });
+  return out.filter(function (u, i) { return out.indexOf(u) === i; });
+}
+
+/* appId -> the first candidate URL that hashes to it, or null */
+function identifyAppId(appId, candidates) {
+  for (var i = 0; i < (candidates || []).length; i++) if (appIdFromManifestId(candidates[i]) === appId) return candidates[i];
+  return null;
+}
+
+/* One entry name under a profile's IndexedDB folder. The traditional layout is <scheme>_<host>_<port>.indexeddb.leveldb (+ .blob).
+   Anything else (a SQLite-based store, a bucket folder, a name this tool has not seen) is reported as such, never ignored: absence from
+   the recognised list is not evidence that nothing is stored. */
+function classifyIdbEntry(name) {
+  var o = parseIdbFolder(name);
+  if (o) return { kind: o.kind === 'leveldb' ? 'origin-leveldb' : 'origin-blob', origin: o.origin };
+  if (/sqlite/i.test(String(name))) return { kind: 'sqlite', origin: null };
+  return { kind: 'unrecognised', origin: null };
+}
+
+/* netsh `firewall show rule ... verbose` blocks naming node.exe -> structured rules */
+function parseFirewallRules(text, programRe) {
+  var re = programRe || /node\.exe/i, out = [];
+  String(text || '').split(/\r?\n\s*\r?\n/).forEach(function (block) {
+    var g = function (k) { var m = new RegExp('^' + k + ':\\s+(.*)$', 'mi').exec(block); return m ? m[1].trim() : null; };
+    var prog = g('Program');
+    if (!prog || !re.test(prog)) return;
+    out.push({ program: prog, action: (g('Action') || '').toLowerCase(), enabled: /^yes$/i.test(g('Enabled') || ''), profiles: (g('Profiles') || '').split(/\s*,\s*/).filter(Boolean).map(function (p) { return p.toLowerCase(); }), direction: (g('Direction') || 'In').toLowerCase() });
+  });
+  return out;
+}
+
+/* Is an inbound connection to this program allowed on a network of the given category? Windows rule: any applicable Block rule wins over Allow;
+   with no applicable rule the default for inbound is block (Windows normally asks and then creates a rule). Read from rules only; nothing is changed. */
+function inboundVerdict(rules, category) {
+  var cat = String(category || '').toLowerCase();
+  var applies = function (r) { return r.enabled && r.direction !== 'out' && (r.profiles.indexOf('all') >= 0 || r.profiles.indexOf('any') >= 0 || r.profiles.indexOf(cat) >= 0); };
+  var app = (rules || []).filter(applies);
+  if (app.some(function (r) { return r.action === 'block'; })) return { allowed: false, why: 'an enabled Block rule applies on a ' + category + ' network (a Block rule wins over an Allow rule)' };
+  if (app.some(function (r) { return r.action === 'allow'; })) return { allowed: true, why: 'an enabled Allow rule applies on a ' + category + ' network and no Block rule does' };
+  return { allowed: false, why: 'no enabled rule for node.exe applies on a ' + category + ' network, so the default (block inbound) would apply' };
+}
+
 /* The plain-words conclusions, from what was found. Each is { level: 'ok'|'attention'|'unknown', text }. Pure, so it is tested. */
 function conclude(f) {
   var out = [];
@@ -203,21 +270,34 @@ function conclude(f) {
   if (f.nodeSigned === true) add('ok', 'node.exe carries a valid signature, so Windows trusts it to run; the JavaScript files it runs are data to it, not scripts for a Windows script host.');
   else if (f.nodeSigned === false) add('attention', 'node.exe did not report a valid signature: this changes the Smart App Control picture and must be looked at.');
 
-  // which origin holds the library
+  // which origin holds the library. The inventory is KNOWN INCOMPLETE: it reads only the traditional folder layout of one profile.
   var origins = (f.idbOrigins || []);
   var expected = f.expectedOrigin || null;
-  if (!origins.length) add('unknown', 'No IndexedDB data was found in the working profile, so no origin holding a library could be identified.');
+  var inv = f.inventory || null;
+  if (!origins.length) add('unknown', 'No origin was identified by this inventory. That is not evidence that nothing is stored: the inventory reads only the traditional IndexedDB folder naming in one profile, and newer layouts, other profiles or other browser folders are not covered unless listed below.');
   else {
     var named = origins.map(function (o) { return o.origin + ' (' + o.sizeLabel + ')'; }).join('; ');
-    add('ok', 'Origins with stored data in the working profile: ' + named + '.');
+    add('ok', 'Origins recognised in the traditional IndexedDB layout of the working profile: ' + named + '.');
     if (expected) {
       var hit = origins.filter(function (o) { return o.origin === expected; })[0];
-      add(hit ? 'ok' : 'attention', hit ? 'The expected working origin ' + expected + ' DOES hold stored data (' + hit.sizeLabel + ').' : 'The expected working origin ' + expected + ' has NO stored data in this profile. Do not assume which origin holds the library; compare with the list above.');
+      add(hit ? 'ok' : 'unknown', hit ? 'The expected working origin ' + expected + ' appears in that layout (' + hit.sizeLabel + ').' : 'The expected working origin ' + expected + ' was NOT found by this inventory. That is a gap in what was looked at, not a finding about the library: see "Not recognised" below, the other profiles and the installed-app identities. Which origin holds the library must be confirmed in the browser itself.');
     }
     var local = origins.filter(function (o) { return /^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(o.origin); });
     var lan = origins.filter(function (o) { return /^http:\/\/(\d+\.\d+\.\d+\.\d+)(:|$)/.test(o.origin) && !/127\.0\.0\.1/.test(o.origin); });
     if (local.length && lan.length) add('attention', 'Both a localhost origin and a LAN-IP origin hold data. They are separate libraries. The launcher must serve whichever you confirm, exactly, and never the other.');
   }
+  if (inv) {
+    if (inv.unrecognised && inv.unrecognised.length) add('attention', 'Entries under IndexedDB that this tool does not recognise (names only, contents not opened): ' + inv.unrecognised.join(', ') + '. A newer storage layout may be in use; treat the origin list above as incomplete.');
+    if (inv.sqlite && inv.sqlite.length) add('attention', 'SQLite-style IndexedDB entries were found (' + inv.sqlite.join(', ') + '): this browser may already use the newer layout, which this inventory cannot attribute to an origin.');
+    if (inv.otherProfiles && inv.otherProfiles.length) add('unknown', 'Other places that could hold the library were listed by name only: ' + inv.otherProfiles.join('; ') + '.');
+  }
+  // installed apps: identity by computed ID, never by assumption
+  (f.appIdentities || []).forEach(function (a) {
+    if (a.url) add('ok', 'Installed app "' + a.name + '" (id ' + a.appId + ', profile ' + (a.profile || '?') + ') matches the start URL ' + a.url + ' (origin ' + a.origin + ').');
+    else add('unknown', 'Installed app "' + a.name + '" (id ' + a.appId + ', profile ' + (a.profile || '?') + ') matches none of the candidate start URLs tried. Its launch URL must be read in the browser (brave://web-app-internals).');
+  });
+  var pagesApp = (f.appIdentities || []).filter(function (a) { return a.url && /\.github\.io$/i.test(String(a.origin).replace(/^https?:\/\//, '')); })[0];
+  if (pagesApp && expected && pagesApp.origin !== expected) add('attention', 'One installed app was made from the GitHub Pages address (' + pagesApp.origin + '), which is a different origin from the expected working address ' + expected + '. Browser storage is per origin, so the library you see in that installed app is not the library at ' + expected + ', and vice versa. Which of them holds the manuscripts you consider the working library must be confirmed by you in the browser; this tool does not assume it.');
 
   // is the expected address assigned now, and how
   if (f.expectedHostIp) {
@@ -230,8 +310,18 @@ function conclude(f) {
     }
   }
   if (f.networkCategories && f.networkCategories.length) {
-    var pub = f.networkCategories.filter(function (c) { return /public/i.test(c.category); });
-    if (pub.length) add('attention', 'A network is marked Public (' + pub.map(function (c) { return c.iface; }).join(', ') + '). Windows blocks inbound connections on Public networks by default, which would stop the iPad reaching the server; Private is needed for iPad access.');
+    f.networkCategories.forEach(function (c) {
+      var cat = String(c.category);
+      if (f.firewallRules && f.firewallRules.length) {
+        var v = inboundVerdict(f.firewallRules, cat);
+        add(v.allowed ? 'ok' : 'attention', 'Network "' + c.iface + '" is ' + cat + '. For node.exe inbound connections (what the iPad needs): ' + (v.allowed ? 'ALLOWED' : 'BLOCKED') + ' - ' + v.why + '.');
+        ['Private', 'Public', 'Domain'].filter(function (o) { return o.toLowerCase() !== cat.toLowerCase(); }).forEach(function (o) { var w = inboundVerdict(f.firewallRules, o); if (!w.allowed) add('attention', 'If this network were ever reclassified as ' + o + ', node.exe inbound would be BLOCKED (' + w.why + '). Do not change the classification to "fix" something without checking this; this tool changes nothing.'); });
+      } else add('unknown', 'Network "' + c.iface + '" is ' + cat + '; no node.exe firewall rules were read, so whether the iPad can connect is not known. It needs a separate test from the iPad.');
+    });
+  }
+  if (typeof f.freeBytes === 'number') {
+    var gb = f.freeBytes / 1e9;
+    add(gb < 10 ? 'attention' : 'ok', 'Free disk space where builds would be kept: ' + gb.toFixed(2) + ' GB' + (gb < 10 ? '. This is low. A launcher must check the space needed BEFORE unpacking an update, refuse if there is not enough, and never delete builds, backups or browser storage to make room. Large restore tests should wait until there is more room.' : '.'));
   }
 
   // current server
@@ -250,11 +340,11 @@ function conclude(f) {
   add(f.braveExe ? 'ok' : 'attention', f.braveExe ? 'Brave found at ' + f.braveExe + (f.braveVersion ? ' (version ' + f.braveVersion + ')' : '') + '.' : 'Brave was not found at the expected path.');
   if (f.appShortcuts && f.appShortcuts.length) add('ok', 'Installed Brave web app shortcut(s): ' + f.appShortcuts.map(function (s) { return '"' + s.name + '" (profile ' + (s.profile || '?') + ')'; }).join('; ') + '.');
   else if (f.isWindows) add('unknown', 'No installed-app shortcut (with --app-id) was found in the Start Menu or Desktop folders; the app may be launched another way.');
-  add(f.hiddenStart === true ? 'ok' : f.hiddenStart === false ? 'attention' : 'unknown', f.hiddenStart === true ? 'The signed console host started node with no window of its own (conhost --headless)' + (f.flash === true ? ', but you saw a window flash.' : f.flash === false ? ' and you saw no flash.' : '.') : f.hiddenStart === false ? 'conhost --headless did not run node here; a windowless start would need another mechanism (a minimised console is the supported fallback).' : 'The hidden-start test was not run.');
+  if (f.hiddenStart === true || f.hiddenStart === false) add(f.hiddenStart === true ? 'ok' : f.hiddenStart === false ? 'attention' : 'unknown', f.hiddenStart === true ? 'The signed console host started node with no window of its own (conhost --headless)' + (f.flash === true ? ', but you saw a window flash.' : f.flash === false ? ' and you saw no flash.' : '.') : f.hiddenStart === false ? 'conhost --headless did not run node here; a windowless start would need another mechanism (a minimised console is the supported fallback).' : 'The hidden-start test was not run.');
   if (f.bind) {
     f.bind.forEach(function (b) { add(b.ok ? 'ok' : 'attention', 'Temporary listener on ' + b.label + ': ' + (b.ok ? 'allowed and reachable from this computer.' : 'FAILED (' + b.error + ').')); });
   } else add('unknown', 'The temporary-listener test was not run.');
   return out;
 }
 
-module.exports = { parseWindowsRelease, parseRegQuery, regNumber, sacState, parseIpconfigAll, parseLnk, highestVersion, parseNetstat, parseTasklist, parseIdbFolder, parseExcludedRanges, inExcluded, normalizePsJson, isPrivateIPv4, isLinkLocal, isCgnat, looksVirtual, parseCacheVersion, parseLocalState, parseAppShortcutArgs, redactPath, asciiOnly, conclude, splitHostPort };
+module.exports = { parseWindowsRelease, parseRegQuery, regNumber, sacState, parseIpconfigAll, parseLnk, highestVersion, parseNetstat, parseTasklist, parseIdbFolder, parseExcludedRanges, inExcluded, normalizePsJson, isPrivateIPv4, isLinkLocal, isCgnat, looksVirtual, parseCacheVersion, parseLocalState, parseAppShortcutArgs, redactPath, asciiOnly, conclude, splitHostPort, appIdFromManifestId, candidateStartUrls, identifyAppId, classifyIdbEntry, parseFirewallRules, inboundVerdict };

@@ -14,35 +14,33 @@ What does not: **`node.exe`, which is signed software you already have, reading 
 node tools/launch0/diagnose.js
 ```
 
-Then paste the report (it is also on the clipboard and in `%TEMP%\writing-studio-launch0-report.txt`). It asks "y/N" before each of two optional tests; pressing Enter skips them.
+Then paste the report (it is also on the clipboard and in `%TEMP%\writing-studio-launch0-report.txt`). It asks "y/N" before its one optional test; pressing Enter skips it.
 Add `--pause` if you start it some way that closes the window when it finishes.
 
 ## What it does by default (read-only)
 
 * Windows version and **build** (Smart App Control exists only on Windows 11; it is read, not assumed), the **Smart App Control state**, PowerShell's language mode, and whether `node.exe` and `brave.exe` carry valid signatures.
-* Network addresses (DHCP or static), network category (when PowerShell allows it), firewall state and any rule naming `node.exe`.
+* Network addresses (DHCP or static), network category (when PowerShell allows it), firewall state, the inbound rules naming `node.exe`, and **what they mean per network category** (Block rules win over Allow rules).
+* Free disk space and the size of one build (the published app files).
 * Who is listening on ports 8081, 8082 and 8090, with which command, and which app version a plain `GET /sw.js` on this computer reports.
-* Finds Brave and lists its profile **folder names**. For the working profile it lists the **names** of the folders under `IndexedDB`, which spell out
-  which origins hold stored data (`http_192.168.1.183_8081…` is the LAN-IP origin; `http_localhost_8081…` would be a different, separate library) and their sizes.
-  It never opens, copies or reads a file inside those folders.
-* Finds installed Brave web-app shortcuts by reading the `.lnk` files as bytes (no script, no COM) and the arguments they use.
+* Finds Brave and lists its profile **folder names**. For the working profile it lists **every entry, by name and size, under** `IndexedDB`, `Storage`, `WebStorage`, `Local Storage`, `Service Worker`, `File System` and `Web Applications`, so a storage layout the tool does not recognise (a SQLite-style store, a storage-bucket folder) is **shown, not skipped**. Origins are recognised only from the traditional name `<scheme>_<host>_<port>.indexeddb.leveldb`; **an origin missing from that list is not evidence that nothing is stored.** It also lists other Brave user-data folders (other channels), other profiles' recognised origins, and the `--user-data-dir` of a running Brave. It never opens, copies or reads a file inside those folders.
+* Finds installed Brave web-app shortcuts by reading the `.lnk` files as bytes (no script, no COM) and the arguments they use, and **computes which start URL each installed app's ID corresponds to** (Chromium derives the ID from that URL: SHA-256 twice, first 16 bytes, hex mapped to a-p; the code is checked against a real public ID in the tests). A match says which URL, hence which origin, the app opens; it does not say what is stored there.
+* Prints the **steps you run yourself in the browser** to confirm the working origin and the apps (`brave://web-app-internals`; in each app's DevTools console `location.origin` and `indexedDB.databases()`, which lists names and versions only).
 * It uses only signed system programs (`ipconfig`, `netstat`, `tasklist`, `netsh`, `reg`, `clip`) and a few inline PowerShell cmdlets; **anything that is blocked is reported as blocked and the rest continues.**
 
-## Two optional tests, each asked separately (default: no)
+## One optional test, asked first (default: no)
 
-1. **Temporary listeners**: for about a second each, on a port the operating system picks (never 8081/8082/8090), on `127.0.0.1`, `0.0.0.0` and each private
-   LAN address; connected to once from the same program, then closed. Nothing is served.
-2. **Hidden start**: asks the signed Windows console host (`conhost.exe --headless`) to run `node` on a one-line probe file in a new folder under your temp directory, checks it ran, deletes the
-   folder, and asks whether any window flashed. No script is run; no shortcut is created. (`conhost --headless` is not formally documented by Microsoft; this finds out whether it works on your build.)
+**Temporary listeners**: for about a second each, on a port the operating system picks (never 8081/8082/8090), on `127.0.0.1`, `0.0.0.0` and each private LAN address; connected to once from the same program, then closed. Nothing is served.
+(An earlier "hidden start" test using `conhost.exe --headless` was run once on the owner's laptop, **failed**, and has been removed; undocumented start mechanisms are not pursued.)
 
 ## What it never does
 
 Start a persistent server, install anything, write to a browser profile or any storage, change firewall/network/registry settings (it only *reads* the registry), read manuscripts or file contents
-inside a profile, or contact anything but this computer. It writes only the report (and test 2's temporary folder) under your temp directory.
+inside a profile, or contact anything but this computer. It writes only the report under your temp directory.
 
 The report contains private LAN addresses, folder names and sizes, with your user folder name replaced. Read it before sharing it.
 
-Options: `--no-prompt` (skip both tests), `--bind-test`, `--windowless-test`, `--pause`, `--expect <url>`, `--brave <path>`, `--profile <folder>`.
+Options: `--no-prompt` (skip the test), `--bind-test`, `--pause`, `--expect <url>`, `--brave <path>`, `--profile <folder>`, `--user-data <folder>` (inspect another Brave user-data folder, for example an isolated test profile).
 Defaults are your confirmed values (working URL `http://192.168.1.183:8081/index.html?storage=v2`, Brave under Program Files, profile `Default`).
 
 ## Tests
