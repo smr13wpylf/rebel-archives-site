@@ -28,7 +28,7 @@ function, `refreshSaveStatus()`, is the only place allowed to write "Saved". No 
 
 ---
 
-## D-028 · A Windows launcher and update manager with two separate environments — PROPOSAL revision 4; LAUNCH-0 attempt 2 SUCCEEDED on the real device with Smart App Control on; gate V blocks the working environment — 2026-12-06 (rev 4: 2026-12-08)
+## D-028 · A Windows launcher and update manager with two separate environments — revision 5: LAUNCH-1a engine built and container-tested (sandbox only); revision 4: LAUNCH-0 attempt 2 SUCCEEDED on the real device with Smart App Control on; gate V blocks the working environment — 2026-12-06 (rev 4: 2026-12-08)
 
 **Status: revision 3. LAUNCH-1 is NOT approved.** Revision 2 followed the owner's origin correction and launcher preferences; revision 3 follows a **real-device failure: Smart App Control blocked `tools/launch0/run-diagnostic.cmd` on the owner's laptop** ([recorded](DEVICE_TEST_RESULTS.md)). Full text: [LAUNCHER_PROPOSAL.md](LAUNCHER_PROPOSAL.md). Diagnostic: [tools/launch0](../tools/launch0/README.md) (51 parser/conclusion tests pass; the Windows-only commands run for the first time on the owner's machine).
 
@@ -58,6 +58,14 @@ function, `refreshSaveStatus()`, is the only place allowed to write "Saved". No 
 4. **Network facts documented, nothing changed:** DHCP dependency (unreachable, not lost, if the address changes; a router reservation is the owner's matter); firewall evaluated from the reported rules (Block beats Allow: allowed on Public, blocked if reclassified Private; the earlier "Private is needed" statement is **withdrawn as wrong for this machine**); the iPad is verified separately by the owner.
 5. **LAUNCH-1a revised scope** (engine, sandbox only, no working environment, no browser, no shortcuts, no ZIP, no badge) is presented **for review** in LAUNCHER_PROPOSAL.md section 12. **Not approved, not started.** Criteria 26-33 added.
 6. **Diagnostic version 3** (98 tests): complete storage-area listing by name and size, unrecognised/SQLite-like entries flagged, other Brave folders and profiles listed, app identity computed, firewall verdict per category, free space and build size, owner-run browser steps printed; the "has NO stored data" wording removed; TEST 2 removed.
+
+**Addendum, revision 5 (LAUNCH-1a approved with amendments and built, 2026-12-08).** The owner approved the sandbox-only engine scope of section 12 with amendments, recorded here.
+1. **Built** in `tools/launcher/` (command line, Node, no PowerShell, no executables, no deletion code, no outbound connections, sandbox only; the working environment is unreachable and a configuration claiming it verified is refused). **Tested in the container only** (`tests/launcher.test.js`, 156 checks); **nothing has run on Windows yet.**
+2. **Storage amendment:** five storage roles (launcher, builds, backups, temp, active browser storage) are configured and checked independently. The build location may be on removable storage (an SD card is being considered until a desktop becomes the dedicated server); space is checked on **that** volume; each data location carries a marker checked before every operation; an unplugged, relocated, replaced or mid-operation-pulled location is **refused, never substituted**, and leaves builds and pointers intact. Brave's active database and profile are **never moved, read or written**; they are a reference only.
+3. **Gate V amendment:** retained for working-library integration but **not a prerequisite for the isolated sandbox engine**. The owner clarified that the application being inspected does not contain the imported research library, so the missing LAN-origin inventory entry may simply reflect an empty development environment; **nothing is to be read as loss or damage of the consolidated research library.**
+4. **Sandbox badge (D-030):** approved as a separately scoped task; documented in [SANDBOX_BADGE_PROPOSAL.md](SANDBOX_BADGE_PROPOSAL.md); **not in the engine**; own commit.
+5. **Deferred to their own gates:** further diagnostic runs, working-library integration, gate V verification, iPad connectivity testing, large real-device restore tests, ZIP installation and promotion, automatic updates, storage migration, desktop-server integration, P3 and L1. No PR subscription.
+6. **Next gate:** optional single device milestone (`node tools/launcher/launcher.js device-test`), then approval of **LAUNCH-1b, the graphical control panel**.
 
 ---
 
